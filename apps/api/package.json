@@ -16,7 +16,7 @@
     "@nestjs/core": "^11.1.24",
     "@nestjs/platform-express": "^11.1.24",
     "@nfc-business/shared": "workspace:*",
-    "@supabase/supabase-js": "^2.119.0",
+    "@supabase/supabase-js": "^2.119.2",
     "express": "5.2.1",
     "helmet": "^8.1.0",
     "pg": "^8.23.1",
