@@ -1,5 +1,7 @@
 // Isolamento entre empresas contra a base de dados real (CLAUDE.md, regra 2; critério de saída da fase 2).
-// Só com DB_INTEGRATION=1 e a chave service_role no `.env` (cria duas contas de teste no Supabase Auth, sem email).
+// Corre com DB_INTEGRATION=1 e um canal administrativo para criar as duas contas de teste (`src/test/integration.ts`):
+// a chave service_role no `.env` (contas no Supabase Auth, sem email) ou, com `scripts/test-integration.sh`, uma
+// ligação privilegiada ao cluster temporário. O resto do teste é igual nos dois casos: o que se testa é a RLS.
 //
 // 1. RLS sozinha: no contexto da empresa A, consultas SEM filtro por empresa não veem nada das outras empresas e
 //    escritas sobre linhas da empresa B não afetam nada. Protege contra um endpoint futuro que esqueça o filtro.
@@ -8,7 +10,6 @@
 // Os outros módulos têm os seus testes de isolamento: panel (estatísticas, auditoria), cards, profiles,
 // contact-sending.
 import { ForbiddenException, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
-import { createClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AuditService } from '../audit/audit.service';
 import { CompaniesController } from '../companies/companies.controller';
@@ -17,6 +18,7 @@ import { DatabaseService } from '../database/database.service';
 import { MembersController } from '../members/members.controller';
 import { MembersService } from '../members/members.service';
 import type { SupabaseAdminService } from '../supabase/supabase-admin.service';
+import { testAccounts } from '../test/integration';
 import type { ImageProcessorService } from '../uploads/image-processor.service';
 import { UploadsService } from '../uploads/uploads.service';
 import type { AuthedRequest } from './auth.guard';
@@ -52,16 +54,21 @@ const TENANT_TABLES: Array<[table: string, column: string]> = [
   ['audit_logs', 'company_id'],
 ];
 
-describe.runIf(enabled && Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY))('Isolamento entre empresas (base de dados real)', () => {
+// O corpo do `describe` corre mesmo quando os testes são saltados, por isso o canal é criado no `beforeAll`:
+// aqui só se pergunta se existe algum.
+const hasAccounts = enabled && testAccounts(loadEnv({ ...process.env, NODE_ENV: 'test' })) !== null;
+
+describe.runIf(hasAccounts)('Isolamento entre empresas (base de dados real)', () => {
   const env = loadEnv({ ...process.env, NODE_ENV: 'test' });
   const database = new DatabaseService(env);
-  // Só o teste cria e apaga as contas temporárias; a aplicação usa a service_role apenas no SupabaseAdminService.
-  // Criado no beforeAll: o corpo do describe corre mesmo quando o teste é saltado (CI sem `.env`).
-  let authAdmin: ReturnType<typeof createClient>['auth']['admin'];
+  // Só o teste cria e apaga as contas temporárias; a aplicação nunca usa este canal.
+  let accounts: ReturnType<typeof testAccounts>;
   const supabaseAdmin = {
     configured: true,
     setRole: vi.fn(async () => undefined),
     deleteUser: vi.fn(async () => undefined),
+    listMfaFactors: vi.fn(async (): Promise<{ id: string; status: string }[]> => []),
+    deleteMfaFactor: vi.fn(async () => undefined),
   };
   const audit = { record: vi.fn(async () => undefined) } as unknown as AuditService;
   const members = new MembersController(
@@ -72,7 +79,6 @@ describe.runIf(enabled && Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY))('Isola
   );
   const companies = new CompaniesController(database, audit, {} as MembersService, {} as UploadsService);
   const uploads = new UploadsService(database, supabaseAdmin as unknown as SupabaseAdminService, {} as ImageProcessorService, env);
-  const authUsers: string[] = [];
   let memberA = '';
   let memberB = '';
 
@@ -87,20 +93,12 @@ describe.runIf(enabled && Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY))('Isola
     });
   }
 
-  async function createAuthUser(email: string): Promise<string> {
-    const { data, error } = await authAdmin.createUser({ email, email_confirm: true });
-    if (error || !data.user) throw new Error(`Não foi possível criar a conta de teste: ${error?.message ?? 'sem utilizador'}`);
-    authUsers.push(data.user.id);
-    return data.user.id;
-  }
-
   beforeAll(async () => {
-    authAdmin = createClient(env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    }).auth.admin;
+    accounts = testAccounts(env);
+    if (!accounts) throw new Error('Sem canal administrativo: o teste devia ter sido saltado.');
     await cleanupRows();
-    memberA = await createAuthUser(`iso-a-${Date.now()}@exemplo.test`);
-    memberB = await createAuthUser(`iso-b-${Date.now()}@exemplo.test`);
+    memberA = await accounts.create(`iso-a-${Date.now()}@exemplo.test`);
+    memberB = await accounts.create(`iso-b-${Date.now()}@exemplo.test`);
     await database.withContext(platform, async (db) => {
       await db.query(`insert into app.companies (id, name, contact_email) values ($1, 'ISO A', 'a@exemplo.test'), ($2, 'ISO B', 'b@exemplo.test')`, [A, B]);
       await db.query(
@@ -129,8 +127,8 @@ describe.runIf(enabled && Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY))('Isola
   });
 
   afterAll(async () => {
-    for (const id of authUsers) await authAdmin.deleteUser(id).catch(() => undefined);
     await cleanupRows();
+    await accounts?.cleanup();
     await database.onModuleDestroy();
   });
 
@@ -197,6 +195,18 @@ describe.runIf(enabled && Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY))('Isola
       await expect(members.remove(memberB, req(adminA))).rejects.toBeInstanceOf(NotFoundException);
       expect(supabaseAdmin.setRole).not.toHaveBeenCalled();
       expect(supabaseAdmin.deleteUser).not.toHaveBeenCalled();
+    });
+
+    it('repor o MFA de um membro da B dá 404 sem tocar no Supabase; na própria empresa a posse passa', async () => {
+      await expect(members.resetMemberMfa(memberB, req(adminA))).rejects.toBeInstanceOf(NotFoundException);
+      expect(supabaseAdmin.listMfaFactors).not.toHaveBeenCalled();
+      expect(supabaseAdmin.deleteMfaFactor).not.toHaveBeenCalled();
+
+      // Na própria empresa o pedido passa a verificação de posse: só falha porque a conta de teste não tem MFA.
+      await expect(members.resetMemberMfa(memberA, req(adminA))).rejects.toMatchObject({
+        response: { error: { code: 'mfa_not_enabled' } },
+      });
+      expect(supabaseAdmin.listMfaFactors).toHaveBeenCalledWith(memberA);
     });
 
     it('o mesmo pedido na própria empresa funciona (o 404 acima não é um erro geral)', async () => {

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { loadEnv } from '../config/env';
-import { DatabaseService, loadSupabaseCa, runInContext } from './database.service';
+import { DatabaseService, loadSupabaseCa, runInContext, sslOptions } from './database.service';
 
 function fakePool(failOn?: string) {
   const calls: Array<{ text: string; values?: unknown[] }> = [];
@@ -80,6 +80,33 @@ describe('loadSupabaseCa', () => {
 
   it('falha sem certificado (nunca desliga a verificação TLS)', () => {
     expect(() => loadSupabaseCa(mkdtempSync(join(tmpdir(), 'nfc-noca-')))).toThrow(/CA do Supabase/);
+  });
+});
+
+describe('sslOptions', () => {
+  const remote = 'postgresql://app_backend:x@aws-0-eu-west-3.pooler.supabase.com:5432/postgres';
+
+  it('exige TLS verificado contra a CA do Supabase numa ligação remota', () => {
+    const options = sslOptions(remote, 'development');
+    expect(options).toMatchObject({ rejectUnauthorized: true });
+    expect(typeof (options as { ca: string }).ca).toBe('string');
+  });
+
+  it('exige TLS em produção mesmo no loopback', () => {
+    expect(sslOptions('postgresql://app_backend:x@127.0.0.1:5432/postgres', 'production')).toMatchObject({
+      rejectUnauthorized: true,
+    });
+  });
+
+  it.each(['localhost', '127.0.0.1', '[::1]'])('liga sem TLS a %s fora de produção (testes de integração)', (host) => {
+    expect(sslOptions(`postgresql://app_backend:x@${host}:55432/postgres`, 'test')).toBe(false);
+  });
+
+  it('um anfitrião parecido com o loopback continua a exigir TLS', () => {
+    // `localhost.exemplo.test` não é o próprio computador: resolve para onde o DNS quiser.
+    expect(sslOptions('postgresql://app_backend:x@localhost.exemplo.test:5432/postgres', 'test')).toMatchObject({
+      rejectUnauthorized: true,
+    });
   });
 });
 

@@ -37,6 +37,23 @@ export function loadSupabaseCa(cwd: string = process.cwd()): string {
 }
 
 /**
+ * Decide o TLS da ligação. Por omissão é sempre obrigatório, com verificação da cadeia contra a CA do
+ * Supabase — nunca se desliga a verificação.
+ *
+ * A única exceção é uma ligação ao próprio computador fora de produção: os testes de integração (e o CI)
+ * correm contra um cluster PostgreSQL temporário em 127.0.0.1, que não tem TLS nem o teria com que o fazer
+ * (não há certificado para `localhost` assinado pela CA do Supabase). Aí o tráfego não sai da máquina, por
+ * isso não há canal para interceptar. As duas condições têm de se verificar ao mesmo tempo: um
+ * `DATABASE_URL` remoto nunca liga em claro, e em produção nem o loopback o faz.
+ */
+export function sslOptions(databaseUrl: string, nodeEnv: string): pg.PoolConfig['ssl'] {
+  const host = new URL(databaseUrl).hostname;
+  const loopback = host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  if (loopback && nodeEnv !== 'production') return false;
+  return { rejectUnauthorized: true, ca: loadSupabaseCa() };
+}
+
+/**
  * Corre `work` numa transação com o contexto RLS da sessão.
  * Em erro faz rollback e devolve a ligação ao pool marcada como inválida.
  */
@@ -82,7 +99,7 @@ export class DatabaseService implements OnModuleDestroy {
     if (!this.env.DATABASE_URL) throw new Error('DATABASE_URL não configurado.');
     this.pool ??= new pg.Pool({
       connectionString: this.env.DATABASE_URL,
-      ssl: { rejectUnauthorized: true, ca: loadSupabaseCa() },
+      ssl: sslOptions(this.env.DATABASE_URL, this.env.NODE_ENV),
       max: this.env.DATABASE_POOL_MAX,
       connectionTimeoutMillis: 10_000,
       idleTimeoutMillis: 30_000,
