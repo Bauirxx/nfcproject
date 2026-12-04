@@ -63,7 +63,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm lint
-      # Os testes de integração contra o Supabase só correm com DB_INTEGRATION=1, nunca no CI.
+      # Sem DB_INTEGRATION, os testes de integração ficam de fora (`describe.runIf`). Correm no job
+      # «Base de dados» contra um PostgreSQL limpo.
       - run: pnpm test
       - name: Build do frontend e orçamento de JavaScript
         run: |
@@ -71,6 +72,77 @@ jobs:
           pnpm check:bundle
       - name: Build do backend
         run: pnpm --filter @nfc-business/api build
+
+  e2e:
+    name: Ponta a ponta (Playwright)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - name: Instalar dependências (lockfile congelado, sem scripts)
+        run: pnpm install --frozen-lockfile
+      # O browser não vem do lockfile: a versão é a que o @playwright/test fixado exige.
+      - name: Instalar o Chromium do Playwright
+        run: pnpm --filter @nfc-business/web exec playwright install --with-deps chromium
+      # Corre contra o build de produção servido pelo `vite preview`, com a CSP real (ADR-0006).
+      - name: Testes de ponta a ponta (desktop e 360 px)
+        run: pnpm --filter @nfc-business/web test:e2e
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report
+          path: apps/web/playwright-report/
+          retention-days: 7
+
+  migrations:
+    name: Base de dados (migrações e testes de integração)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    # PostgreSQL limpo e descartável: nenhuma base de dados real é tocada. Imagem fixada por digest,
+    # como as Actions são fixadas por hash (regra 10).
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - name: Instalar dependências (lockfile congelado, sem scripts)
+        run: pnpm install --frozen-lockfile
+      - name: Garantir o cliente psql
+        run: psql --version || { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends postgresql-client; }
+      - name: Aplicar e verificar as migrações
+        run: scripts/test-migrations.sh --url "postgresql://postgres:postgres@localhost:5432/postgres"
+      # Critério de saída da fase 2 do CLAUDE.md: o isolamento entre empresas é verificado aqui, contra
+      # PostgreSQL a sério e com o papel `app_backend` (ADR-0028). Correm os sete ficheiros de integração;
+      # só o caso que busca a imagem publicada no Supabase Storage por HTTPS fica de fora (docs/ci.md).
+      - name: Testes de integração (RLS, isolamento, cartões, perfis, envio, painel e uploads)
+        run: scripts/test-integration.sh --url "postgresql://postgres:postgres@localhost:5432/postgres"
 
   dependencies:
     name: Vulnerabilidades em dependências (pnpm audit, osv-scanner)
