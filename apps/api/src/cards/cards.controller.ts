@@ -31,6 +31,7 @@ import {
   type CardPage,
   type CardUpdateRequest,
 } from '@nfc-business/shared/schemas';
+import { buildCardUrl } from '@nfc-business/shared/links';
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service';
 import { likePattern } from '../audit/audit.controller';
@@ -38,6 +39,7 @@ import { auditActorOf, dbContextOf, requirePermission } from '../common/access';
 import type { AuthedRequest } from '../common/auth.guard';
 import type { SessionUser } from '../common/session-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
+import { ENV, type Env } from '../config/env';
 import { DatabaseService, type Queryable } from '../database/database.service';
 
 type CardListQuery = z.output<typeof cardListQuerySchema>;
@@ -82,11 +84,13 @@ export function newCardToken(): string {
   return randomBytes(16).toString('base64url');
 }
 
-export function toCard(row: CardRow): Card {
+export function toCard(row: CardRow, publicOrigin: string | null): Card {
   return {
     id: row.id,
     label: row.label,
     token: row.token,
+    // Montado aqui, não no cliente: o endereço vai para um chip que não se regrava (ADR-0026).
+    chipUrl: publicOrigin ? buildCardUrl(publicOrigin, row.token) : null,
     status: row.status,
     profileId: row.profile_id,
     profileName: row.profile_name,
@@ -119,10 +123,16 @@ const notFound = () => new NotFoundException({ error: { code: 'not_found' } });
  */
 @Controller('cards')
 export class CardsController {
+  /** Origem pública configurada (`PUBLIC_APP_URL`): é com ela que se monta o endereço do chip. */
+  private readonly publicOrigin: string | null;
+
   constructor(
     @Inject(DatabaseService) private readonly database: DatabaseService,
     @Inject(AuditService) private readonly audit: AuditService,
-  ) {}
+    @Inject(ENV) env: Env,
+  ) {
+    this.publicOrigin = env.PUBLIC_APP_URL ?? null;
+  }
 
   @Get()
   async list(
@@ -145,7 +155,7 @@ export class CardsController {
         query.pageSize,
         offset,
       ]);
-      return { items: rows.rows.map(toCard), page: query.page, pageSize: query.pageSize, total: total.rows[0]?.n ?? 0 };
+      return { items: rows.rows.map((row) => toCard(row, this.publicOrigin)), page: query.page, pageSize: query.pageSize, total: total.rows[0]?.n ?? 0 };
     });
   }
 
@@ -290,7 +300,7 @@ export class CardsController {
   }
 
   private async findOr404(db: Queryable, companyId: string, id: string): Promise<Card> {
-    return toCard(await this.rowOr404(db, companyId, id));
+    return toCard(await this.rowOr404(db, companyId, id), this.publicOrigin);
   }
 
   /** Perfil do pedido: tem de ser da empresa da sessão, senão é como se não existisse (404). */

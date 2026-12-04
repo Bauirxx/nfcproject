@@ -10,6 +10,14 @@ import { PublicCardService, type PublicLookup, type PublicTarget } from './publi
 
 /** 60 pedidos por minuto por IP nas rotas públicas (regra 4). */
 export const PUBLIC_RATE_LIMIT = 60;
+/**
+ * Eventos por minuto e por cartão, independentemente do IP. O limite por IP não basta: o backend do
+ * Render é publicamente acessível e, nesse caminho direto, o `X-Forwarded-For` é escolhido pelo
+ * cliente (ADR-0025), logo o IP não é uma identidade de confiança. Uma visita real gera um `view` e,
+ * no máximo, alguns cliques; 120 por minuto no mesmo cartão é folgado até numa feira movimentada e
+ * limita a inflação das estatísticas.
+ */
+export const PUBLIC_EVENTS_PER_CARD = 120;
 const CACHE_CONTROL = 'public, max-age=60';
 
 /**
@@ -21,6 +29,7 @@ const CACHE_CONTROL = 'public, max-age=60';
 export class PublicController {
   private readonly pageLimiter = new FixedWindowRateLimiter(PUBLIC_RATE_LIMIT, 60_000);
   private readonly eventLimiter = new FixedWindowRateLimiter(PUBLIC_RATE_LIMIT, 60_000);
+  private readonly cardEventLimiter = new FixedWindowRateLimiter(PUBLIC_EVENTS_PER_CARD, 60_000);
   private readonly ipSecret: string;
   private readonly publicOrigin: string | null;
 
@@ -61,6 +70,8 @@ export class PublicController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<void> {
     enforceRateLimit(this.eventLimiter, clientIp(req), res);
+    // Guardado como hash: a chave do limite não retém o token nem o slug em memória.
+    enforceRateLimit(this.cardEventLimiter, hashIp(this.ipSecret, 'token' in body ? body.token : body.slug), res);
     res.setHeader('Cache-Control', 'no-store');
     const target = await this.cards.find('token' in body ? { token: body.token } : { slug: body.slug });
     if (target) await this.cards.recordEvent(target, body.type, hashIp(this.ipSecret, clientIp(req)));

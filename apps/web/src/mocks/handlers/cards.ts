@@ -50,6 +50,7 @@ export function toCard(db: MockDb, card: DbCard): Card {
     id: card.id,
     label: card.label,
     token: card.token,
+    chipUrl: `${location.origin}/c/${card.token}`,
     status: card.status,
     profileId: card.profileId,
     profileName: profileNameOf(db, card.profileId),

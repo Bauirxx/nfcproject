@@ -1,15 +1,13 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import type { NextFunction, Request, Response } from 'express';
-import express from 'express';
-import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { JsonLogger } from './common/json-logger';
+import { jsonBody, imageBody } from './common/request-body';
 import { requestLogging } from './common/request-logging';
+import { securityHeaders } from './common/security-headers';
 import { RequestMonitor } from './common/request-monitor';
 import { loadEnv } from './config/env';
-import { LIMITS } from '@nfc-business/shared/constants';
 
 const logger = new JsonLogger();
 
@@ -23,34 +21,26 @@ async function bootstrap(): Promise<void> {
   }
   const env = loadEnv();
   // Logs em JSON com request_id em toda a aplicação (regra 11, ADR-0021).
-  const app = await NestFactory.create<NestExpressApplication>(AppModule, { cors: false, logger });
+  // `bodyParser: false`: o leitor de JSON é registado abaixo, com o limite da regra 7 explícito e com
+  // os erros do próprio leitor convertidos no formato do contrato (ADR-0004). Com o leitor do Nest, um
+  // corpo acima do limite subia como exceção não tratada e a resposta era 500 em vez de 413.
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    cors: false,
+    logger,
+    bodyParser: false,
+  });
 
   // Primeiro middleware: todos os pedidos (incluindo os recusados mais à frente) têm request_id e log de acesso.
   app.use(requestLogging(logger, app.get(RequestMonitor)));
-  app.use(
-    helmet({
-      hsts: { maxAge: 63_072_000, includeSubDomains: true, preload: true },
-      contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], frameAncestors: ["'none'"] } },
-      referrerPolicy: { policy: 'no-referrer' },
-    }),
-  );
-  app.use((_request: Request, response: Response, next: NextFunction) => {
-    response.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-    next();
-  });
+  // Cabeçalhos de segurança (regra 9), em `common/security-headers.ts` para serem testáveis.
+  for (const handler of securityHeaders()) app.use(handler);
   app.getHttpAdapter().getInstance().disable('x-powered-by');
   // IP real do visitante atrás do Vercel e do Render (limites e hash dos IPs). Só confia no número de saltos configurado.
   app.set('trust proxy', env.TRUST_PROXY_HOPS);
 
-  // Corpo binário só para a receção de imagens (regra 8): até 2 MB e só os tipos aceites. Erros saem em JSON.
-  const rawImages = express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: LIMITS.uploadMaxBytes + 1 });
-  app.use('/api/uploads', (request: Request, response: Response, next: NextFunction) => {
-    rawImages(request, response, (error?: unknown) => {
-      if (!error) return next();
-      const tooLarge = (error as { type?: string }).type === 'entity.too.large';
-      response.status(tooLarge ? 413 : 400).json({ error: { code: tooLarge ? 'file_too_large' : 'invalid_request' } });
-    });
-  });
+  // Corpo dos pedidos (regras 7 e 8), em `common/request-body.ts` para ser testável.
+  app.use(jsonBody());
+  app.use('/api/uploads', imageBody());
 
   app.setGlobalPrefix('api');
   app.enableShutdownHooks();
