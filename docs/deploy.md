@@ -65,10 +65,20 @@ O envio de emails do Supabase tem um limite baixo de mensagens por hora. Para pr
    - verifique um domínio no Resend (SPF, DKIM e DMARC);
    - defina `EMAIL_FROM`, por exemplo `NFC Business <contacto@o-seu-dominio>`.
 
-## 7. Espelho de `app.users` (ADR-0027, fase A)
+## 7. Migrações pendentes e o espelho de `app.users` (ADR-0027, fase A)
 
-1. No SQL Editor, aplique `supabase/migrations/0006_espelho_de_users.sql`. Não muda comportamento
-   nenhum: alinha a tabela `app.users` com o papel e a empresa que estão no Supabase Auth.
+**Atalho:** `supabase/aplicar-pendentes.sql` junta, por ordem, as três migrações que faltam aplicar
+(`0001` corrigida, `0005` e `0006`). Abra o SQL Editor, cole o ficheiro inteiro e carregue em Run; depois
+siga do ponto 2. As três são idempotentes — aplicar duas vezes não faz diferença. Testado a 2026-12-04
+contra um cluster com o estado da produção (a `0001` antiga mais a `0002` a `0004`).
+
+Uma a uma, se preferir:
+
+1. No SQL Editor, aplique `supabase/migrations/0005_audit_mfa_reset.sql` (sem ela a reposição do MFA fica
+   sem registo de auditoria) e depois `0006_espelho_de_users.sql`. A 0006 não muda comportamento
+   nenhum: alinha a tabela `app.users` com o papel e a empresa que estão no Supabase Auth. Reaplique
+   também a `0001_foundation.sql`, que foi corrigida (idempotente, e as políticas já nascem restritas ao
+   `app_backend` em vez de serem corrigidas pela 0002).
 2. **Leia o relatório** que aparece no fim. Cada linha é uma conta que precisa de uma decisão sua:
    - *sem papel* ou *papel desconhecido*: essa conta não consegue iniciar sessão. Ou lhe atribui um
      papel, ou apaga-a.

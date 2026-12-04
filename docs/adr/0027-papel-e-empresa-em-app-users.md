@@ -74,14 +74,17 @@ plataforma; um erro aqui não dá 500, tranca o acesso.
 
 ## Consequências
 
-- **Dois defeitos reais encontrados** ao montar o teste das migrações:
-  1. A `0001_foundation.sql` **não era idempotente**: as políticas eram criadas com `create policy` sem
-     `drop policy if exists`, e a segunda passagem falhava em `companies_read`. Ao recuperar de um
-     restauro (`docs/backup.md`), a migração parava a meio.
-  2. As políticas da 0001 eram para **`public`**, não para o `app_backend`. Uma política para `public`
-     aplica-se a todos os papéis, incluindo `anon` e `authenticated` — o contrário do que a regra 3 pede.
-     Na prática esses papéis não têm privilégios em `app` e não leriam nada, mas a 0002 já dizia
-     `to app_backend` e as duas tinham de dizer o mesmo. São agora duas barreiras, não uma.
+- **Um defeito real encontrado** ao montar o teste das migrações: a `0001_foundation.sql` **não era
+  idempotente**. As políticas eram criadas com `create policy` sem `drop policy if exists`, e a segunda
+  passagem falhava em `companies_read`. Ao recuperar de um restauro (`docs/backup.md`), a migração parava
+  a meio.
+- **Uma melhoria, que não era um defeito em produção.** As políticas da 0001 eram criadas sem cláusula
+  `to`, o que em PostgreSQL significa `to public` — e uma política para `public` aplica-se também ao
+  `anon` e ao `authenticated`. Passaram a dizer `to app_backend` explicitamente. **Não houve exposição:**
+  a migração 0002 já as restringia, com `alter policy … to app_backend` nas suas primeiras linhas, e em
+  produção as duas estão aplicadas. O que isto corrige é a 0001 depender da 0002 para ficar correta — o
+  que importa num restauro parcial, ou se alguém aplicar só a 0001. Verificado a 2026-12-04 contra um
+  cluster com a 0001 antiga: depois da 0002, nenhuma política ficava para `public`.
 - O CI ganha o job `migrations` (~1 minuto), com a imagem `postgres:17-alpine` fixada por digest.
 - O `app_backend` continua sem acesso ao schema `auth`: a 0006 corre como `postgres`/`service_role`, no
   SQL Editor.

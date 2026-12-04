@@ -118,11 +118,12 @@ alter table app.users     enable row level security;
 alter table app.profiles  enable row level security;
 alter table app.cards     enable row level security;
 
--- As políticas são sempre `to app_backend`, nunca para `public`: uma política para `public` aplica-se
--- também ao `anon` e ao `authenticated`, e a regra 3 não quer políticas para esses papéis. Hoje eles não
--- têm privilégios nenhuns em `app`, por isso não leriam nada de qualquer forma — mas a política dizer
--- explicitamente a quem se aplica é a diferença entre duas barreiras e uma. É também o que a migração
--- 0002 faz, e as duas têm de dizer o mesmo.
+-- As políticas são sempre `to app_backend`, nunca para `public`: uma política sem cláusula `to` é, para o
+-- PostgreSQL, uma política `to public`, que se aplica a todos os papéis — incluindo `anon` e
+-- `authenticated`, que a regra 3 não quer. Até 2026-12-04 estas políticas não tinham o `to`, e era a
+-- migração 0002 que as corrigia a seguir (`alter policy … to app_backend`). Não havia exposição, porque
+-- as duas migrações estão sempre aplicadas em conjunto; mas esta deixa de depender da seguinte para
+-- estar correta, o que importa num restauro parcial.
 --
 -- Cada política é recriada (`drop policy if exists`), para esta migração se poder correr mais do que uma
 -- vez — por exemplo ao recuperar de um restauro (`docs/backup.md`).
