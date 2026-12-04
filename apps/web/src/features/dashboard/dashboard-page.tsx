@@ -12,7 +12,6 @@ import {
 import { useMemo } from 'react';
 import { Link } from 'react-router';
 import { usePermission, useCurrentUser } from '@/app/session';
-import { Card, CardContent } from '@/shared/components/ui/card';
 import { ErrorState } from '@/shared/components/ui/error-state';
 import { Skeleton } from '@/shared/components/ui/skeleton';
 import { PageHeader } from '@/shared/components/ui/page-header';
@@ -59,15 +58,18 @@ export function DashboardPage() {
         <ErrorState error={summary.error} onRetry={() => void summary.refetch()} />
       ) : (
         <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {/* Cada métrica é um único `div` dentro da `dl` (dl > div > dt + dd): com o Card e o CardContent
+              aninhados, os `dt`/`dd` ficavam a dois níveis, o que é HTML inválido e confunde os leitores de ecrã. */}
           {METRIC_ORDER.map((metric) => (
-            <Card key={metric}>
-              <CardContent className="flex flex-col gap-1 p-5">
-                <dt className="text-sm text-muted-foreground">{dashboardTexts.metrics[metric]}</dt>
-                <dd className="text-3xl font-semibold tabular-nums">
-                  {summary.isPending ? <Skeleton className="h-9 w-16" /> : formatNumber(summary.data.totals[metric])}
-                </dd>
-              </CardContent>
-            </Card>
+            <div
+              key={metric}
+              className="flex flex-col gap-1 rounded-lg border bg-card p-5 text-card-foreground shadow-sm"
+            >
+              <dt className="text-sm text-muted-foreground">{dashboardTexts.metrics[metric]}</dt>
+              <dd className="text-3xl font-semibold tabular-nums">
+                {summary.isPending ? <Skeleton className="h-9 w-16" /> : formatNumber(summary.data.totals[metric])}
+              </dd>
+            </div>
           ))}
         </dl>
       )}

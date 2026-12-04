@@ -4,5 +4,5 @@
     "lib": ["ES2023", "DOM"],
     "types": ["node"]
   },
-  "include": ["vite.config.ts", "playwright.config.ts", "e2e", "src/mocks/totp.ts", "src/mocks/credentials.ts"]
+  "include": ["vite.config.ts", "playwright.config.ts", "e2e", "src/mocks/totp.ts", "src/mocks/credentials.ts", "src/styles/tokens.test.ts"]
 }

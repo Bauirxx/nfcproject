@@ -22,8 +22,9 @@
   --accent-foreground: #1e3a8a;
   --destructive: #b91c1c;
   --destructive-foreground: #ffffff;
-  --success: #15803d;
-  --warning: #a16207;
+  /* Escuros o suficiente para os fundos tingidos a 15% (badges): 5,4:1 e 5,2:1. */
+  --success: #166534;
+  --warning: #854d0e;
   --ring: #2563eb;
   --overlay: rgb(15 23 42 / 0.6);
 }
@@ -44,7 +45,8 @@
   --secondary-foreground: #e5e9f0;
   --accent: #1e2c4d;
   --accent-foreground: #c7d7fb;
-  --destructive: #f87171;
+  /* red-300, não red-400: a 15% sobre `muted` o 400 só dava 4,47:1 (src/styles/tokens.test.ts). */
+  --destructive: #fca5a5;
   --destructive-foreground: #0b1220;
   --success: #4ade80;
   --warning: #facc15;
