@@ -47,4 +47,22 @@ describe('loadEnv', () => {
     expect(() => loadEnv({ DATABASE_URL: 'https://host/db' })).toThrow(/DATABASE_URL/);
     expect(loadEnv({ DATABASE_URL: 'postgres://u:p@host:5432/db' }).DATABASE_POOL_MAX).toBe(5);
   });
+
+  describe('PUBLIC_APP_URL', () => {
+    it.each(['https://nfc.exemplo.test', 'http://localhost:5173', 'http://127.0.0.1:5173', 'http://[::1]:5173'])(
+      'aceita %s (HTTPS, ou HTTP no próprio computador)',
+      (value) => {
+        expect(loadEnv({ PUBLIC_APP_URL: value }).PUBLIC_APP_URL).toBe(new URL(value).origin);
+      },
+    );
+
+    it.each(['http://nfc.exemplo.test', 'http://localhost.atacante.test', 'http://127.0.0.1.atacante.test'])(
+      'recusa %s',
+      (value) => {
+        // `localhost.atacante.test` começa por `http://localhost` e é um domínio de outra pessoa: como o
+        // PUBLIC_APP_URL é a origem que o CsrfGuard aceita, deixá-lo passar alargaria o CSRF a esse domínio.
+        expect(() => loadEnv({ PUBLIC_APP_URL: value })).toThrow(/PUBLIC_APP_URL/);
+      },
+    );
+  });
 });

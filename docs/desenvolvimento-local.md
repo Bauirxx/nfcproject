@@ -1,0 +1,79 @@
+# Desenvolvimento local
+
+Há **dois modos**, e servem para coisas diferentes. Nenhum deles precisa de segredos nem toca na produção.
+
+| | API simulada | Backend real |
+|---|---|---|
+| Comando | `pnpm dev` | `scripts/dev-local.sh` + `API_MOCKING=false pnpm dev` |
+| Painel, com login | sim | **não** |
+| Página pública, VCF, QR Code | sim (simulados) | sim, a sério |
+| Base de dados | nenhuma | PostgreSQL 17 local, com a RLS ligada |
+| Precisa de | nada | PostgreSQL 17 instalado |
+
+## 1. API simulada: o painel completo
+
+```sh
+pnpm dev     # http://127.0.0.1:5173
+```
+
+É o modo desenhado para trabalhar no frontend (ADR-0009). O MSW responde a `/api/*` dentro do browser, com
+dados semeados, e traz contas de demonstração para cada papel — estão em
+[chaves-de-demonstracao.md](chaves-de-demonstracao.md). Para entrar como administrador é preciso adicionar a
+chave TOTP a uma aplicação de autenticação; o `company_editor` e o `profile_owner` não têm MFA e entram só
+com a palavra-passe.
+
+Tudo o que está nessas contas é fictício (domínios `.test`) e só existe no browser.
+
+## 2. Backend real: a página pública contra PostgreSQL
+
+```sh
+scripts/dev-local.sh              # base de dados + API em http://127.0.0.1:3000
+API_MOCKING=false pnpm dev        # noutro terminal; o Vite passa /api para a API
+```
+
+O script cria um PostgreSQL local em `.dev/postgres` (fora do git), aplica todas as migrações, semeia uma
+empresa com um perfil e dois cartões, compila a API e arranca-a. A ligação é com o papel `app_backend`,
+como em produção: é esse papel que a RLS filtra.
+
+O que dá para ver:
+
+| Endereço | O que mostra |
+|---|---|
+| http://127.0.0.1:5173/c/DemoCartaoLocal0000001 | a página pública, como um visitante a vê |
+| http://127.0.0.1:5173/c/DemoCartaoBloqueado001 | um cartão bloqueado: a mesma página neutra, com 404 (regra 4) |
+| http://127.0.0.1:3000/api/public/cards/DemoCartaoLocal0000001/contact.vcf | o VCF gerado no servidor |
+
+O perfil semeado tem um contacto marcado como privado (`privado@exemplo.test`). Ele **não** aparece na
+página nem no VCF: é a vista `public_profiles` a filtrar, e é uma forma rápida de confirmar a regra 4.
+
+Outros comandos:
+
+```sh
+scripts/dev-local.sh --recriar    # deita fora a base de dados local e recomeça
+scripts/dev-local.sh --parar      # pára a base de dados (os dados ficam)
+```
+
+### Porque é que o login não funciona neste modo
+
+A autenticação é feita pelo Supabase Auth, do lado do servidor (regra 1), e não há substituto local no
+projeto. Sem ele não há sessão, e sem sessão não há painel. Para trabalhar no painel use o modo 1; para o
+painel contra o backend a sério é preciso um projeto Supabase e um `apps/api/.env` preenchido
+([deploy.md](deploy.md)).
+
+### `PUBLIC_APP_URL` tem de ser `127.0.0.1`, não `localhost`
+
+O Vite serve em `127.0.0.1` (`vite.config.ts`), por isso é essa a origem que o browser põe no cabeçalho
+`Origin`. O `CsrfGuard` compara o `Origin` com o `PUBLIC_APP_URL` (regra 7): com `localhost` configurado,
+**todos** os POST são recusados com `origin_invalid` — incluindo os eventos de estatísticas, que falham em
+silêncio para o visitante. O `.env.example` já diz `127.0.0.1`.
+
+## 3. Testes
+
+```sh
+pnpm check                           # typecheck, lint e 593 testes unitários
+scripts/test-migrations.sh           # migrações numa base de dados limpa
+scripts/test-integration.sh          # 45 testes de integração (RLS, isolamento entre empresas)
+pnpm --filter @nfc-business/web test:e2e   # 54 execuções, com a CSP de produção
+```
+
+Nenhum destes precisa de `.env`, de segredos nem de rede. Ver [ci.md](ci.md), secção 7.

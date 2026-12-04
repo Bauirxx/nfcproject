@@ -413,7 +413,7 @@ Verificado a 2026-12-04:
    - `DATABASE_URL`: Session pooler, papel `app_backend`;
    - `SUPABASE_SERVICE_ROLE_KEY`;
    - `RESEND_API_KEY` e `ALERT_EMAIL_TO`;
-   - locais, nunca as do Render: `PUBLIC_APP_URL=http://localhost:5173`, `TRUST_PROXY_HOPS=0` e um `IP_HASH_SECRET` próprio (48 bytes aleatórios em base64url).
+   - locais, nunca as do Render: `PUBLIC_APP_URL=http://127.0.0.1:5173` (**não** `localhost`: o Vite serve em `127.0.0.1` e é essa a origem que o browser envia; com `localhost` o `CsrfGuard` recusa todos os POST com `origin_invalid`), `TRUST_PROXY_HOPS=0` e um `IP_HASH_SECRET` próprio (48 bytes aleatórios em base64url).
 
    Variável presente mas vazia = o backend não arranca: comente as que não tiver. Modelo em `apps/api/.env.example`.
 3. **Hook de pre-commit (opcional, recomendado).** Instale o gitleaks 8.30.1, verificando o checksum, e corra `git config core.hooksPath scripts/hooks` (`docs/ci.md`, secção 2).
@@ -437,9 +437,13 @@ Verificado a 2026-12-04:
 7. **Chips NFC:** nada a decidir — o procedimento está em `docs/gravacao-dos-chips.md` e serve qualquer NTAG21x (o 213 basta). Compre os chips quando quiser, mas **só grave os definitivos depois do domínio próprio**: o endereço fica no chip para sempre.
 8. **PC do trabalho:** o disco C está cheio (0 MB livres antes da limpeza; ~400 MB depois). Convém libertar espaço.
 
-**3. Próximas tarefas (Claude), por ordem.** Ver «Próxima tarefa, por ordem» abaixo.
+**3. Para ver o sistema a correr neste Mac, sem segredos** (`docs/desenvolvimento-local.md`):
+- `pnpm dev` — painel completo com a API simulada e as contas de demonstração. Verificado a 2026-12-04: login, 20 cartões, perfis e estatísticas, sem erros de consola.
+- `scripts/dev-local.sh` + `API_MOCKING=false pnpm dev` — a página pública servida pelo **backend real** contra PostgreSQL local, com a RLS ligada. Verificado: a página, o VCF (vCard 4.0 com o link do cartão), o cartão bloqueado a devolver a página neutra com 404, o contacto privado ausente da página e do VCF, e o evento `view` registado com o IP só em hash. O login não funciona neste modo: precisa do Supabase Auth.
 
-**4. Notas de ambiente.**
+**4. Próximas tarefas (Claude), por ordem.** Ver «Próxima tarefa, por ordem» abaixo.
+
+**5. Notas de ambiente.**
 - **PC do trabalho:**
   - o Node 24 portátil, o gitleaks e o osv-scanner ficam no scratchpad, e a limpeza do Windows apaga-os; reinstalar sempre com checksum;
   - o Bash não tem rede: push e chamadas de rede pelo PowerShell;

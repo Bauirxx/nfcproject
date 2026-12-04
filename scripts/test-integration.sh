@@ -82,5 +82,5 @@ DATABASE_URL="$BACKEND_URL" \
 TEST_ADMIN_DATABASE_URL="$URL" \
 SUPABASE_URL='http://localhost:54321' \
 IP_HASH_SECRET="$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')" \
-PUBLIC_APP_URL='http://localhost:5173' \
+PUBLIC_APP_URL='http://127.0.0.1:5173' \
   pnpm exec vitest run "${FICHEIROS[@]}"

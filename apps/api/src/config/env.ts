@@ -3,6 +3,28 @@
 import { emailSchema } from '@nfc-business/shared/schemas';
 import { z } from 'zod';
 
+/** Anfitriões que são o próprio computador. O `[::1]` é como o `URL` devolve o IPv6 de loopback. */
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+
+/**
+ * Origem pública válida: HTTPS em qualquer lado, ou HTTP só no próprio computador (desenvolvimento, onde o
+ * Vite serve em `127.0.0.1`).
+ *
+ * Compara-se o anfitrião **inteiro**, não o prefixo do endereço: `http://localhost.atacante.test` começa por
+ * `http://localhost` e não é o próprio computador nenhum. Como o `PUBLIC_APP_URL` é a origem que o
+ * `CsrfGuard` passa a aceitar, um valor desses alargaria o CSRF a um domínio de outra pessoa.
+ */
+export function isPublicAppUrl(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.protocol === 'https:') return true;
+  return url.protocol === 'http:' && LOOPBACK.has(url.hostname);
+}
+
 export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
@@ -57,7 +79,7 @@ export const envSchema = z.object({
   PUBLIC_APP_URL: z
     .string()
     .url()
-    .refine((value) => value.startsWith('https://') || value.startsWith('http://localhost'), 'https_required')
+    .refine(isPublicAppUrl, 'https_required')
     .transform((value) => new URL(value).origin)
     .optional(),
 });

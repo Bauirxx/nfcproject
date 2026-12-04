@@ -33,3 +33,6 @@ nfc-backups/
 .DS_Store
 Thumbs.db
 *.log
+
+# Ambiente de desenvolvimento local (scripts/dev-local.sh): base de dados descartável.
+.dev/
