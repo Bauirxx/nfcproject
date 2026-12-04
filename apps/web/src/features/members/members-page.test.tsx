@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
+import { getDb } from '@/mocks/db';
 import { renderApp } from '@/test/utils';
 
 function rowOf(email: string): HTMLElement {
@@ -53,6 +54,43 @@ describe('MembersPage', () => {
     await user.click(screen.getByRole('button', { name: 'Enviar convite' }));
 
     expect(await screen.findByText('nova.pessoa@acme.test')).toBeInTheDocument();
+  });
+
+  it('repõe o MFA de um membro após confirmação', async () => {
+    const user = userEvent.setup();
+    renderApp({ route: '/painel/membros', as: 'u_ana' });
+    await screen.findByText('edu.editor@acme.test');
+    getDb().users.find((candidate) => candidate.id === 'u_edu')!.totpSecret = 'KRSXG5CTMVRXEZLU'; // gitleaks:allow
+
+    const row = rowOf('edu.editor@acme.test');
+    await user.click(within(row).getByRole('button', { name: 'Repor MFA' }));
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/todas as sessões abertas terminam/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Repor MFA' }));
+
+    expect(await screen.findByText('Verificação em dois passos reposta.')).toBeInTheDocument();
+    expect(getDb().users.find((candidate) => candidate.id === 'u_edu')?.totpSecret).toBeNull();
+  });
+
+  it('repor o MFA de quem não o tem ativo explica o motivo', async () => {
+    const user = userEvent.setup();
+    renderApp({ route: '/painel/membros', as: 'u_ana' });
+    await screen.findByText('carlos.owner@acme.test');
+
+    const row = rowOf('carlos.owner@acme.test');
+    await user.click(within(row).getByRole('button', { name: 'Repor MFA' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Repor MFA' }));
+
+    expect(await screen.findByText(/não tem a verificação em dois passos ativa/)).toBeInTheDocument();
+  });
+
+  it('o próprio não repõe o seu MFA, nem os convites pendentes', async () => {
+    renderApp({ route: '/painel/membros', as: 'u_ana' });
+    await screen.findByText('ana.admin@acme.test');
+    expect(within(rowOf('ana.admin@acme.test')).getByRole('button', { name: 'Repor MFA' })).toBeDisabled();
+    expect(within(rowOf('convidado@acme.test')).getByRole('button', { name: 'Repor MFA' })).toBeDisabled();
   });
 
   it('remove um membro após confirmação', async () => {

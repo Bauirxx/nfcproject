@@ -35,6 +35,15 @@ export function useUpdateMemberRole() {
   });
 }
 
+/** Repõe o MFA de um membro da empresa (ADR-0023). A lista não mostra o estado do MFA, por isso não a invalida. */
+export function useResetMemberMfa() {
+  return useMutation({
+    // O erro aparece no próprio diálogo de confirmação (por exemplo, membro sem MFA ativo).
+    meta: { inlineError: true },
+    mutationFn: (id: string) => apiFetch(endpoints.members.mfaReset(id), { method: 'POST' }),
+  });
+}
+
 export function useRemoveMember() {
   const queryClient = useQueryClient();
   return useMutation({

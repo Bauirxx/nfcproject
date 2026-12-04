@@ -36,6 +36,14 @@ export const memberTexts = {
     sent: 'Convite enviado.',
   },
   roleChanged: 'Papel atualizado.',
+  resetMfa: {
+    action: 'Repor MFA',
+    title: 'Repor a verificação em dois passos?',
+    body: (name: string) =>
+      `${name} perde a verificação em dois passos e todas as sessões abertas terminam. Terá de a configurar de novo no próximo início de sessão, com a aplicação de autenticação.`,
+    confirm: 'Repor MFA',
+    done: 'Verificação em dois passos reposta.',
+  },
   remove: {
     action: 'Remover',
     title: 'Remover o membro?',

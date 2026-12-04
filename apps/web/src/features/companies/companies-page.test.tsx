@@ -1,6 +1,7 @@
 import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
+import { getDb } from '@/mocks/db';
 import { renderApp } from '@/test/utils';
 
 describe('CompaniesPage', () => {
@@ -15,6 +16,51 @@ describe('CompaniesPage', () => {
     // O guard de permissão mostra a página 403 «Sem permissão».
     expect(await screen.findByRole('heading', { name: 'Sem permissão' })).toBeInTheDocument();
     expect(screen.queryByText('Acme Moçambique')).toBeNull();
+  });
+});
+
+describe('ResetAdminMfaDialog', () => {
+  async function abrirDialogo() {
+    const user = userEvent.setup();
+    renderApp({ route: '/painel/empresas', as: 'u_marta' });
+    await screen.findByText('Acme Moçambique');
+    await user.click(screen.getByRole('button', { name: 'Repor MFA de um administrador' }));
+    await screen.findByRole('dialog');
+    return user;
+  }
+
+  it('repõe o MFA de um administrador de empresa pelo email', async () => {
+    const user = await abrirDialogo();
+    expect(screen.getByText(/todas as sessões abertas terminam/)).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Email do administrador'), 'ana.admin@acme.test');
+    await user.click(screen.getByRole('button', { name: 'Repor MFA' }));
+
+    expect(await screen.findByText('Verificação em dois passos reposta.')).toBeInTheDocument();
+    expect(getDb().users.find((candidate) => candidate.id === 'u_ana')?.totpSecret).toBeNull();
+  });
+
+  it('um email que não é de administrador de empresa diz-no, sem revelar mais', async () => {
+    const user = await abrirDialogo();
+    await user.type(screen.getByLabelText('Email do administrador'), 'edu.editor@acme.test');
+    await user.click(screen.getByRole('button', { name: 'Repor MFA' }));
+
+    expect(await screen.findByText('Não há nenhum administrador de empresa com este email.')).toBeInTheDocument();
+    expect(getDb().users.find((candidate) => candidate.id === 'u_edu')?.totpSecret).toBeNull();
+  });
+
+  it('um administrador sem MFA ativo explica o motivo', async () => {
+    const user = await abrirDialogo();
+    await user.type(screen.getByLabelText('Email do administrador'), 'novo.admin@beta.test');
+    await user.click(screen.getByRole('button', { name: 'Repor MFA' }));
+
+    expect(await screen.findByText(/não tem a verificação em dois passos ativa/)).toBeInTheDocument();
+  });
+
+  it('o company_admin não tem este ecrã', async () => {
+    renderApp({ route: '/painel/empresas', as: 'u_ana' });
+    await screen.findByRole('heading', { name: 'Sem permissão' });
+    expect(screen.queryByRole('button', { name: 'Repor MFA de um administrador' })).toBeNull();
   });
 });
 

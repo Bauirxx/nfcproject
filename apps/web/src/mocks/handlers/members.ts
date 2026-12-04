@@ -1,7 +1,12 @@
 // Handlers de membros da API simulada: company_admin gere os membros da sua empresa (FRONTEND «Membros»).
 import type { HttpHandler } from 'msw';
 import { MEMBER_ROLES, type MemberRole } from '@nfc-business/shared/constants';
-import { memberInviteRequestSchema, memberUpdateRequestSchema, type Member } from '@nfc-business/shared/schemas';
+import {
+  adminMfaResetRequestSchema,
+  memberInviteRequestSchema,
+  memberUpdateRequestSchema,
+  type Member,
+} from '@nfc-business/shared/schemas';
 import type { DbUser, MockDb } from '../db';
 import { emailTaken, endSessions, inviteUser, recordAudit } from '../domain';
 import { fail, json, noContent, readBody, requireCompany, requirePermission, route } from './http';
@@ -34,6 +39,17 @@ function memberOr404(db: MockDb, companyId: string, id: string): DbMember {
   return membersOf(db, companyId).find((member) => member.id === id) ?? fail(404, 'not_found');
 }
 
+/**
+ * Apaga o segundo fator e termina as sessões do utilizador (no backend real é o Supabase que as termina ao
+ * apagar um fator verificado). Sem MFA ativo não há nada a repor: 409.
+ */
+function resetMfa(db: MockDb, user: DbUser): void {
+  if (user.totpSecret === null) fail(409, 'mfa_not_enabled');
+  user.totpSecret = null;
+  user.pendingTotpSecret = null;
+  endSessions(db, user.id);
+}
+
 export const memberHandlers: HttpHandler[] = [
   route('get', '/api/members', ({ db }) => {
     const companyId = requireCompany(requirePermission(db, 'members.manage'));
@@ -62,6 +78,32 @@ export const memberHandlers: HttpHandler[] = [
     member.role = role;
     recordAudit(db, actor, 'member.role_changed', member.email);
     return json(toMember(member));
+  }),
+
+  /**
+   * Reposição do MFA de um administrador de empresa, por email (platform_admin, ADR-0023): o platform_admin não
+   * vê as listas de membros. Só `company_admin` é alvo; o caminho não tem `:id`, por isso não colide.
+   */
+  route('post', '/api/members/admin-mfa-reset', async ({ db, request }) => {
+    const actor = requirePermission(db, 'companies.resetAdminMfa');
+    const { email } = await readBody(request, adminMfaResetRequestSchema);
+    const wanted = email.trim().toLowerCase();
+    const target =
+      db.users.find((user) => user.email.toLowerCase() === wanted && user.role === 'company_admin') ??
+      fail(404, 'not_found');
+    resetMfa(db, target);
+    recordAudit(db, actor, 'member.mfa_reset', target.email);
+    return noContent();
+  }),
+
+  // Reposição do MFA de um membro da empresa da sessão (company_admin). O próprio não se repõe.
+  route('post', '/api/members/:id/mfa-reset', ({ db, param }) => {
+    const actor = requirePermission(db, 'members.resetMfa');
+    const member = memberOr404(db, requireCompany(actor), param('id'));
+    if (member.id === actor.id) fail(409, 'cannot_change_self');
+    resetMfa(db, member);
+    recordAudit(db, actor, 'member.mfa_reset', member.email);
+    return noContent();
   }),
 
   route('delete', '/api/members/:id', ({ db, param }) => {

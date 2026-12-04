@@ -14,6 +14,18 @@ export const companyTexts = {
     title: 'Ainda não há empresas',
     description: 'Crie a primeira empresa e convide o seu administrador.',
   },
+  resetAdminMfa: {
+    button: 'Repor MFA de um administrador',
+    title: 'Repor o MFA de um administrador',
+    description:
+      'Indique o email do administrador da empresa. Só funciona para o papel Administrador: os outros membros são repostos pelo administrador da sua empresa.',
+    emailLabel: 'Email do administrador',
+    warning:
+      'A verificação em dois passos é apagada e todas as sessões abertas terminam. A pessoa terá de a configurar de novo no próximo início de sessão.',
+    submit: 'Repor MFA',
+    done: 'Verificação em dois passos reposta.',
+    notFound: 'Não há nenhum administrador de empresa com este email.',
+  },
   create: {
     button: 'Nova empresa',
     title: 'Nova empresa',

@@ -63,6 +63,18 @@ export class MembersService {
     }
   }
 
+  /**
+   * Apaga os fatores MFA verificados do utilizador (ADR-0023). O Supabase termina todas as sessões ativas ao
+   * apagar um fator verificado; além disso, um papel que exige MFA fica obrigado a configurá-lo no próximo
+   * login (`mfaSetupRequired` no guard). Sem nenhum fator verificado não há nada a repor: 409.
+   */
+  async resetMfa(userId: string): Promise<void> {
+    const factors = await this.admin.listMfaFactors(userId);
+    const verified = factors.filter((factor) => factor.status === 'verified');
+    if (verified.length === 0) throw new ConflictException({ error: { code: 'mfa_not_enabled' } });
+    for (const factor of verified) await this.admin.deleteMfaFactor(userId, factor.id);
+  }
+
   /** Membro da empresa da sessão; qualquer outro utilizador dá 404 (regra 2). */
   async memberOr404(db: Queryable, companyId: string, id: string): Promise<MemberRow> {
     const result = await db.query<MemberRow>(`${MEMBER_SELECT} where id::text = $1 and company_id = $2 for update`, [

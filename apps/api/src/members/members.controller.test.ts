@@ -31,13 +31,33 @@ const row = (overrides: Partial<MemberRow> = {}): MemberRow => ({
   ...overrides,
 });
 
-function setup(options: { inviteResult?: Awaited<ReturnType<SupabaseAdminService['invite']>>; rows?: MemberRow[]; failInsert?: boolean } = {}) {
+const platformAdmin: SessionUser = {
+  id: 'pa-1',
+  name: 'Marta',
+  email: 'marta@nfcbusiness.test',
+  role: 'platform_admin',
+  companyId: null,
+  companyName: null,
+  mfaEnabled: true,
+  mfaRequired: true,
+};
+
+interface SetupOptions {
+  inviteResult?: Awaited<ReturnType<SupabaseAdminService['invite']>>;
+  rows?: MemberRow[];
+  failInsert?: boolean;
+  factors?: { id: string; status: string }[];
+}
+
+function setup(options: SetupOptions = {}) {
   const adminService = {
     invite: vi.fn(async () => options.inviteResult ?? { status: 'invited', userId: 'u-2' }),
     setRole: vi.fn(async () => undefined),
     deleteUser: vi.fn(async () => undefined),
+    listMfaFactors: vi.fn(async () => options.factors ?? [{ id: 'f-1', status: 'verified' }]),
+    deleteMfaFactor: vi.fn(async () => undefined),
   } as unknown as SupabaseAdminService;
-  const query = vi.fn(async (text: string) => {
+  const query = vi.fn(async (text: string, _params?: unknown[]) => {
     if (options.failInsert && text.startsWith('insert')) throw new Error('falha');
     if (text.startsWith('insert') || text.startsWith('update')) return { rows: [row({ role: 'company_admin' })] };
     return { rows: options.rows ?? [] };
@@ -92,6 +112,79 @@ describe('MembersController', () => {
     await controller.remove('u-2', req());
     expect(adminService.deleteUser).toHaveBeenCalledWith('u-2');
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'member.removed' }));
+  });
+
+  it('repõe o MFA de um membro da empresa: apaga só os fatores verificados e audita', async () => {
+    const { controller, adminService, audit } = setup({
+      rows: [row({ id: 'u-2' })],
+      factors: [
+        { id: 'f-1', status: 'verified' },
+        { id: 'f-2', status: 'unverified' },
+        { id: 'f-3', status: 'verified' },
+      ],
+    });
+    await expect(controller.resetMemberMfa('u-2', req())).resolves.toBeUndefined();
+    expect(adminService.listMfaFactors).toHaveBeenCalledWith('u-2');
+    expect(adminService.deleteMfaFactor).toHaveBeenCalledTimes(2);
+    expect(adminService.deleteMfaFactor).toHaveBeenCalledWith('u-2', 'f-1');
+    expect(adminService.deleteMfaFactor).toHaveBeenCalledWith('u-2', 'f-3');
+    expect(adminService.deleteMfaFactor).not.toHaveBeenCalledWith('u-2', 'f-2');
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'member.mfa_reset', target: 'novo@acme.test' }),
+    );
+  });
+
+  it('reposição do MFA: sem fator verificado dá 409; o próprio dá 409; outra empresa dá 404 sem chamar o Supabase', async () => {
+    const semFator = setup({ rows: [row({ id: 'u-2' })], factors: [{ id: 'f-1', status: 'unverified' }] });
+    await expect(semFator.controller.resetMemberMfa('u-2', req())).rejects.toMatchObject({
+      response: { error: { code: 'mfa_not_enabled' } },
+    });
+    expect(semFator.adminService.deleteMfaFactor).not.toHaveBeenCalled();
+
+    const proprio = setup({ rows: [row({ id: 'admin-1', role: 'company_admin' })] });
+    await expect(proprio.controller.resetMemberMfa('admin-1', req())).rejects.toMatchObject({
+      response: { error: { code: 'cannot_change_self' } },
+    });
+    expect(proprio.adminService.listMfaFactors).not.toHaveBeenCalled();
+
+    const outra = setup({ rows: [] });
+    await expect(outra.controller.resetMemberMfa('u-de-outra-empresa', req())).rejects.toBeInstanceOf(NotFoundException);
+    expect(outra.adminService.listMfaFactors).not.toHaveBeenCalled();
+  });
+
+  it('platform_admin repõe por email, só sobre administradores, e audita', async () => {
+    const { controller, adminService, audit, query } = setup({
+      rows: [row({ id: 'u-9', email: 'ana@acme.test', role: 'company_admin' })],
+    });
+    await expect(
+      controller.resetAdminMfa({ email: '  Ana@ACME.test ' }, req(platformAdmin)),
+    ).resolves.toBeUndefined();
+    const select = query.mock.calls.find((call) => String(call[0]).includes('from app.users'));
+    expect(select?.[0]).toContain("role = 'company_admin'");
+    expect(select?.[1]).toEqual(['ana@acme.test']);
+    expect(adminService.deleteMfaFactor).toHaveBeenCalledWith('u-9', 'f-1');
+    expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'member.mfa_reset' }));
+  });
+
+  it('platform_admin: email desconhecido ou de outro papel dá 404 sem chamar o Supabase', async () => {
+    const { controller, adminService } = setup({ rows: [] });
+    await expect(controller.resetAdminMfa({ email: 'ninguem@acme.test' }, req(platformAdmin))).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    expect(adminService.listMfaFactors).not.toHaveBeenCalled();
+  });
+
+  it('cada reposição tem o seu papel: nem o company_admin usa a por email, nem o platform_admin a por id', async () => {
+    const { controller } = setup({ rows: [row()] });
+    await expect(controller.resetAdminMfa({ email: 'ana@acme.test' }, req())).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    await expect(controller.resetMemberMfa('u-2', req(platformAdmin))).rejects.toBeInstanceOf(ForbiddenException);
+    for (const role of ['company_editor', 'profile_owner'] as const) {
+      await expect(controller.resetMemberMfa('u-2', req({ ...admin, role }))).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+    }
   });
 
   it('só quem gere membros e tem empresa', async () => {

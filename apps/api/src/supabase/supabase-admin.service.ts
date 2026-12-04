@@ -76,6 +76,27 @@ export class SupabaseAdminService {
     if (error) this.logger.warn(`Storage: falha a apagar de ${bucket}: ${error.message}`);
   }
 
+  // MFA (regra 1, ADR-0023): a reposição é sempre feita pelo servidor; a chave service_role não sai daqui.
+
+  /** Fatores MFA de um utilizador, para a reposição por um administrador. */
+  async listMfaFactors(userId: string): Promise<{ id: string; status: string }[]> {
+    const { data, error } = await this.admin('mfa_reset_unavailable').auth.admin.mfa.listFactors({ userId });
+    if (error || !data) {
+      this.logger.error(`Leitura dos fatores MFA falhou: ${error?.message ?? 'sem dados'}`);
+      throw new ServiceUnavailableException({ error: { code: 'mfa_reset_unavailable' } });
+    }
+    return data.factors.map((factor) => ({ id: factor.id, status: factor.status }));
+  }
+
+  /** Apaga um fator MFA. O Supabase termina todas as sessões ativas se o fator estava verificado. */
+  async deleteMfaFactor(userId: string, factorId: string): Promise<void> {
+    const { error } = await this.admin('mfa_reset_unavailable').auth.admin.mfa.deleteFactor({ userId, id: factorId });
+    if (error) {
+      this.logger.error(`Remoção do fator MFA falhou: ${error.message}`);
+      throw new ServiceUnavailableException({ error: { code: 'mfa_reset_unavailable' } });
+    }
+  }
+
   /** Remove a conta (as sessões terminam; `app.users` é apagado em cascata). */
   async deleteUser(userId: string): Promise<void> {
     const { error } = await this.admin().auth.admin.deleteUser(userId);

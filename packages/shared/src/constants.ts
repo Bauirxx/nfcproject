@@ -98,6 +98,8 @@ export const LIMITS = {
   urlMax: 2048,
   emailMax: 254,
   uploadMaxBytes: 2 * 1024 * 1024,
+  /** Corpo máximo de um pedido JSON (CLAUDE.md, regra 7). Os uploads binários têm o seu limite. */
+  requestBodyMaxBytes: 100 * 1024,
   photo: { minWidth: 200, minHeight: 200, maxWidth: 4000, maxHeight: 4000 },
   logo: { minWidth: 64, minHeight: 64, maxWidth: 4000, maxHeight: 4000 },
   sharesPerHour: 10,
@@ -118,6 +120,7 @@ export const AUDIT_ACTIONS = [
   'member.invited',
   'member.role_changed',
   'member.removed',
+  'member.mfa_reset',
   'card.created',
   'card.updated',
   'card.activated',

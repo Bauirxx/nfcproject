@@ -12,6 +12,7 @@ export const auditActionLabels: Record<AuditAction, string> = {
   'member.invited': 'Membro convidado',
   'member.role_changed': 'Papel de membro alterado',
   'member.removed': 'Membro removido',
+  'member.mfa_reset': 'MFA reposto por um administrador',
   'card.created': 'Cartão criado',
   'card.updated': 'Cartão atualizado',
   'card.activated': 'Cartão ativado',

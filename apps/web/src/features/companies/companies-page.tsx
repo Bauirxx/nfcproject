@@ -1,4 +1,5 @@
-import { Building2, Plus } from 'lucide-react';
+import { Building2, Plus, ShieldOff } from 'lucide-react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { Button } from '@/shared/components/ui/button';
 import { EmptyState } from '@/shared/components/ui/empty-state';
@@ -10,10 +11,12 @@ import { formatDate } from '@/shared/i18n/format';
 import { companyTexts } from '@/shared/i18n/panel/companies';
 import { useDocumentTitle } from '@/shared/hooks/use-document-title';
 import { useCompaniesQuery } from './queries';
+import { ResetAdminMfaDialog } from './reset-admin-mfa-dialog';
 
 export function CompaniesPage() {
   useDocumentTitle(companyTexts.title);
   const companies = useCompaniesQuery();
+  const [resetMfaOpen, setResetMfaOpen] = useState(false);
 
   return (
     <section>
@@ -21,12 +24,19 @@ export function CompaniesPage() {
         title={companyTexts.title}
         description={companyTexts.description}
         actions={
-          <Button asChild>
-            <Link to="/painel/empresas/nova">
-              <Plus aria-hidden="true" />
-              {companyTexts.create.button}
-            </Link>
-          </Button>
+          <>
+            {/* Reposição do MFA de um administrador de empresa (ADR-0023): por email, sem listar membros. */}
+            <Button variant="outline" onClick={() => setResetMfaOpen(true)}>
+              <ShieldOff aria-hidden="true" />
+              {companyTexts.resetAdminMfa.button}
+            </Button>
+            <Button asChild>
+              <Link to="/painel/empresas/nova">
+                <Plus aria-hidden="true" />
+                {companyTexts.create.button}
+              </Link>
+            </Button>
+          </>
         }
       />
 
@@ -71,6 +81,7 @@ export function CompaniesPage() {
           </TBody>
         </Table>
       )}
+      <ResetAdminMfaDialog open={resetMfaOpen} onClose={() => setResetMfaOpen(false)} />
     </section>
   );
 }

@@ -77,3 +77,10 @@ export type MemberInviteRequest = z.infer<typeof memberInviteRequestSchema>;
 
 export const memberUpdateRequestSchema = z.object({ role: memberRoleSchema });
 export type MemberUpdateRequest = z.infer<typeof memberUpdateRequestSchema>;
+
+/**
+ * Reposição do MFA de um administrador de empresa pelo platform_admin (ADR-0023). Vai por email porque o
+ * platform_admin não vê as listas de membros das empresas: só age sobre um endereço que já conhece.
+ */
+export const adminMfaResetRequestSchema = z.object({ email: emailSchema });
+export type AdminMfaResetRequest = z.infer<typeof adminMfaResetRequestSchema>;
