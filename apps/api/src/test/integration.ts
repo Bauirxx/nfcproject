@@ -64,7 +64,7 @@ function localAccounts(adminUrl: string, env: Env): TestAccounts {
   // Pool próprio, com o superutilizador: é o equivalente local da service_role, e morre com o teste.
   const pool = new pg.Pool({
     connectionString: adminUrl,
-    ssl: sslOptions(adminUrl, env.NODE_ENV),
+    ssl: sslOptions(adminUrl, env.NODE_ENV, env.DATABASE_SSL),
     max: 2,
     connectionTimeoutMillis: 10_000,
     application_name: 'nfc-business-testes',

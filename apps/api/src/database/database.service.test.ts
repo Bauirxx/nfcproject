@@ -102,6 +102,22 @@ describe('sslOptions', () => {
     expect(sslOptions(`postgresql://app_backend:x@${host}:55432/postgres`, 'test')).toBe(false);
   });
 
+  it('liga sem TLS a um anfitrião qualquer com DATABASE_SSL=disable fora de produção (Docker, ADR-0029)', () => {
+    // Na rede do compose o anfitrião é o nome do serviço, que não é loopback: tem de ser declarado.
+    expect(sslOptions('postgresql://app_backend:x@db:5432/postgres', 'development', 'disable')).toBe(false);
+  });
+
+  it('DATABASE_SSL=disable é ignorado em produção', () => {
+    // Cinto e suspensórios: o `loadEnv` já recusa a combinação, mas a função não depende disso.
+    expect(sslOptions('postgresql://app_backend:x@db:5432/postgres', 'production', 'disable')).toMatchObject({
+      rejectUnauthorized: true,
+    });
+  });
+
+  it('DATABASE_SSL=require não abre nenhuma exceção', () => {
+    expect(sslOptions(remote, 'development', 'require')).toMatchObject({ rejectUnauthorized: true });
+  });
+
   it('um anfitrião parecido com o loopback continua a exigir TLS', () => {
     // `localhost.exemplo.test` não é o próprio computador: resolve para onde o DNS quiser.
     expect(sslOptions('postgresql://app_backend:x@localhost.exemplo.test:5432/postgres', 'test')).toMatchObject({

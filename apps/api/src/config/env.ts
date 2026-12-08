@@ -63,6 +63,13 @@ export const envSchema = z.object({
    * RESEND_API_KEY), os alertas ficam só nos logs, com o campo `alert`.
    */
   ALERT_EMAIL_TO: emailSchema.optional(),
+  /**
+   * TLS da ligação à base de dados. Por omissão é obrigatório e verificado contra a CA do Supabase.
+   * `disable` liga em claro e serve só ao stack local em Docker (ADR-0029), onde o PostgreSQL está numa
+   * rede privada de contentores e não tem TLS. Em produção é **recusado no arranque** (ver `loadEnv`):
+   * nunca se desliga a verificação num ambiente real.
+   */
+  DATABASE_SSL: z.enum(['require', 'disable']).optional(),
   /** Máximo de ligações do pool; o pooler do Supabase também limita. */
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).default(5),
   /**
@@ -100,6 +107,10 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     const missing = required.filter((name) => !env[name]);
     if (missing.length > 0) {
       throw new Error(`Configuração de ambiente inválida: faltam em produção ${missing.join(', ')}.`);
+    }
+    // A exceção do Docker (ADR-0029) não é para aqui: em produção a ligação é pela Internet.
+    if (env.DATABASE_SSL === 'disable') {
+      throw new Error('Configuração de ambiente inválida: DATABASE_SSL=disable não é permitido em produção.');
     }
   }
   return env;

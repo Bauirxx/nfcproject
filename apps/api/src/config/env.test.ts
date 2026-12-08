@@ -48,6 +48,36 @@ describe('loadEnv', () => {
     expect(loadEnv({ DATABASE_URL: 'postgres://u:p@host:5432/db' }).DATABASE_POOL_MAX).toBe(5);
   });
 
+  describe('DATABASE_SSL', () => {
+    const producao = {
+      NODE_ENV: 'production',
+      SUPABASE_URL: 'https://proj.supabase.co',
+      SUPABASE_ANON_KEY: 'chave',
+      DATABASE_URL: 'postgresql://app_backend.x:p@host:5432/postgres',
+      IP_HASH_SECRET: 'x'.repeat(32),
+    };
+
+    it('por omissão não está definido: o TLS decide-se pelo anfitrião', () => {
+      expect(loadEnv({}).DATABASE_SSL).toBeUndefined();
+    });
+
+    it('aceita require e disable fora de produção', () => {
+      expect(loadEnv({ DATABASE_SSL: 'require' }).DATABASE_SSL).toBe('require');
+      expect(loadEnv({ DATABASE_SSL: 'disable' }).DATABASE_SSL).toBe('disable');
+    });
+
+    it('recusa disable em produção: a aplicação não arranca', () => {
+      // A exceção existe para o stack local em Docker (ADR-0029). Em produção a ligação é pela
+      // Internet, e aceitá-la aqui tornaria uma variável de ambiente suficiente para ligar em claro.
+      expect(() => loadEnv({ ...producao, DATABASE_SSL: 'disable' })).toThrow(/DATABASE_SSL=disable/);
+      expect(loadEnv({ ...producao, DATABASE_SSL: 'require' }).DATABASE_SSL).toBe('require');
+    });
+
+    it('recusa um valor que não seja require nem disable', () => {
+      expect(() => loadEnv({ DATABASE_SSL: 'prefer' })).toThrow(/DATABASE_SSL/);
+    });
+  });
+
   describe('PUBLIC_APP_URL', () => {
     it.each(['https://nfc.exemplo.test', 'http://localhost:5173', 'http://127.0.0.1:5173', 'http://[::1]:5173'])(
       'aceita %s (HTTPS, ou HTTP no próprio computador)',

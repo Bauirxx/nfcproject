@@ -40,13 +40,23 @@ export function loadSupabaseCa(cwd: string = process.cwd()): string {
  * Decide o TLS da ligação. Por omissão é sempre obrigatório, com verificação da cadeia contra a CA do
  * Supabase — nunca se desliga a verificação.
  *
- * A única exceção é uma ligação ao próprio computador fora de produção: os testes de integração (e o CI)
- * correm contra um cluster PostgreSQL temporário em 127.0.0.1, que não tem TLS nem o teria com que o fazer
- * (não há certificado para `localhost` assinado pela CA do Supabase). Aí o tráfego não sai da máquina, por
- * isso não há canal para interceptar. As duas condições têm de se verificar ao mesmo tempo: um
- * `DATABASE_URL` remoto nunca liga em claro, e em produção nem o loopback o faz.
+ * Há duas exceções, e nenhuma delas existe em produção:
+ *
+ *  1. **Loopback fora de produção.** Os testes de integração (e o CI) correm contra um cluster PostgreSQL
+ *     temporário em 127.0.0.1, que não tem TLS nem o teria com que o fazer (não há certificado para
+ *     `localhost` assinado pela CA do Supabase). Aí o tráfego não sai da máquina, por isso não há canal
+ *     para interceptar.
+ *  2. **`DATABASE_SSL=disable` fora de produção.** O stack local em Docker (ADR-0029) liga-se ao
+ *     PostgreSQL pelo nome do serviço na rede privada do compose, que não é loopback. O tráfego também
+ *     não sai da máquina, mas o anfitrião não o diz, por isso é preciso declará-lo. É a diferença entre
+ *     adivinhar e ser dito: nunca se deduz daqui que uma rede é privada.
+ *
+ * As duas exigem `NODE_ENV !== 'production'`, e a segunda é recusada ainda antes, no `loadEnv`: com
+ * `NODE_ENV=production` e `DATABASE_SSL=disable` a aplicação não arranca. Um `DATABASE_URL` remoto nunca
+ * liga em claro por omissão, e em produção nem o loopback o faz.
  */
-export function sslOptions(databaseUrl: string, nodeEnv: string): pg.PoolConfig['ssl'] {
+export function sslOptions(databaseUrl: string, nodeEnv: string, sslMode?: 'require' | 'disable'): pg.PoolConfig['ssl'] {
+  if (nodeEnv !== 'production' && sslMode === 'disable') return false;
   const host = new URL(databaseUrl).hostname;
   const loopback = host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
   if (loopback && nodeEnv !== 'production') return false;
@@ -99,7 +109,7 @@ export class DatabaseService implements OnModuleDestroy {
     if (!this.env.DATABASE_URL) throw new Error('DATABASE_URL não configurado.');
     this.pool ??= new pg.Pool({
       connectionString: this.env.DATABASE_URL,
-      ssl: sslOptions(this.env.DATABASE_URL, this.env.NODE_ENV),
+      ssl: sslOptions(this.env.DATABASE_URL, this.env.NODE_ENV, this.env.DATABASE_SSL),
       max: this.env.DATABASE_POOL_MAX,
       connectionTimeoutMillis: 10_000,
       idleTimeoutMillis: 30_000,
