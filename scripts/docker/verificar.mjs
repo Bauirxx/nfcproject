@@ -10,11 +10,14 @@
 //   - o **RBAC** e a verificação de posse (regra 2), com sessões reais de papéis diferentes;
 //   - o **isolamento entre empresas** pela API, não só pela RLS: a Acme pede um recurso da Beta e recebe
 //     404 — o mesmo que receberia se não existisse;
-//   - a **página pública** e o **VCF** gerados pelo servidor, sem campos privados (regra 4).
+//   - a **página pública** e o **VCF** gerados pelo servidor, sem campos privados (regra 4);
+//   - os **uploads de imagens** e o **envio por email** com os substitutos locais do ADR-0030: a foto
+//     percorre pedido, bytes, re-codificação e publicação, e o email fica em `.docker/emails`.
 //
 // É re-executável: cria as suas próprias contas e recursos e apaga-os no fim, mesmo quando falha.
 // Não toca nos dados de demonstração nem precisa de segredos — as chaves vêm de `.docker/env`.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { crc32, deflateSync } from 'node:zlib';
 import { MOCK_TOKENS } from '../../apps/web/src/mocks/credentials.ts';
 import { generateTotp } from '../../apps/web/src/mocks/totp.ts';
 
@@ -39,6 +42,42 @@ if (!CHAVE) {
   process.exit(1);
 }
 const adminGoTrue = { apikey: CHAVE, Authorization: `Bearer ${CHAVE}`, 'Content-Type': 'application/json' };
+
+/**
+ * PNG opaco de `lado`x`lado`, montado à mão (cabeçalho, IHDR, IDAT comprimido e IEND, cada um com o seu
+ * CRC). É a forma de ter uma imagem que a libvips aceita sem trazer o `sharp` para dentro deste script.
+ */
+function pngSolido(lado = 4) {
+  const trecho = (tipo, dados) => {
+    const corpo = Buffer.concat([Buffer.from(tipo, 'ascii'), dados]);
+    const tamanho = Buffer.alloc(4);
+    tamanho.writeUInt32BE(dados.length);
+    const soma = Buffer.alloc(4);
+    soma.writeUInt32BE(crc32(corpo));
+    return Buffer.concat([tamanho, corpo, soma]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(lado, 0);
+  ihdr.writeUInt32BE(lado, 4);
+  ihdr[8] = 8; // 8 bits por canal
+  ihdr[9] = 2; // RGB sem paleta
+  const linhas = [];
+  for (let y = 0; y < lado; y += 1) {
+    const linha = Buffer.alloc(1 + lado * 3); // o primeiro byte é o filtro da linha (0 = nenhum)
+    for (let x = 0; x < lado; x += 1) {
+      linha[1 + x * 3] = 0x33;
+      linha[2 + x * 3] = 0x66;
+      linha[3 + x * 3] = 0xcc;
+    }
+    linhas.push(linha);
+  }
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    trecho('IHDR', ihdr),
+    trecho('IDAT', deflateSync(Buffer.concat(linhas))),
+    trecho('IEND', Buffer.alloc(0)),
+  ]);
+}
 
 /** Distinguir o limite de tentativas de uma falha de verificação: não é um defeito, é a regra 1. */
 class LimiteAtingido extends Error {}
@@ -91,6 +130,16 @@ class Cliente {
       dados = texto;
     }
     return { status: resposta.status, dados, texto, cabecalhos: resposta.headers };
+  }
+
+  /** PUT de bytes (os uploads não são JSON): mesmos cookies, mesmo token CSRF, mesma origem. */
+  async enviarBytes(caminho, bytes, tipo) {
+    const envio = { 'content-type': tipo, origin: BASE };
+    if (this.cookies.size > 0) envio.cookie = [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
+    if (this.csrf) envio['x-csrf-token'] = this.csrf;
+    const resposta = await fetch(`${BASE}${caminho}`, { method: 'PUT', headers: envio, body: bytes });
+    this.#guardar(resposta);
+    return { status: resposta.status, texto: await resposta.text() };
   }
 
   /** Relê a sessão para apanhar o token CSRF da sessão atual. */
@@ -372,6 +421,80 @@ try {
     csrf: false,
   });
   igual(semCsrfPublico.status, 403, 'mas sem o token CSRF nem o visitante passa');
+
+  // ------------------------------------------------------------------------------------------------
+  secao('8. Uploads e email com os substitutos locais (regras 5 e 8; ADR-0030)');
+
+  // Um PNG tem de ser **verdadeiro**: os magic bytes têm de bater com o `contentType` declarado (regra 8)
+  // e o `sharp` tem de o conseguir descodificar. O «PNG de 1x1 em base64» que anda pela Internet não
+  // serve: a libvips recusa-o com «libpng read error», e a verificação falhava no processamento sem que
+  // nada estivesse mal no servidor. Daí construir-se aqui um, com os trechos e os CRC certos.
+  const PNG = pngSolido(4);
+
+  const pedido = await editor.pedir('/api/uploads/sign', {
+    metodo: 'POST',
+    corpo: { purpose: 'profile_photo', contentType: 'image/png', size: PNG.length },
+  });
+  igual(pedido.status, 201, 'o editor pede um upload de foto de perfil');
+  certo((pedido.dados?.uploadUrl ?? '').startsWith('/api/uploads/'), 'e o endereço de envio é na mesma origem, por baixo de /api');
+
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+  const pedidoSvg = await editor.pedir('/api/uploads/sign', {
+    metodo: 'POST',
+    corpo: { purpose: 'profile_photo', contentType: 'image/png', size: svg.length },
+  });
+  const recusa = await editor.enviarBytes(pedidoSvg.dados.uploadUrl, svg, 'image/png');
+  igual(recusa.status, 415, 'um SVG disfarçado de PNG é recusado pelos magic bytes, não pelo nome');
+
+  const envio = await editor.enviarBytes(pedido.dados.uploadUrl, PNG, 'image/png');
+  igual(envio.status, 204, 'os bytes do PNG são aceitos');
+  igual((await editor.enviarBytes(pedido.dados.uploadUrl, PNG, 'image/png')).status, 404, 'e o mesmo pedido não aceita um segundo envio');
+
+  const comFoto = await editor.pedir('/api/profiles/p_paula', { metodo: 'PATCH', corpo: { photoFileId: pedido.dados.fileId } });
+  igual(comFoto.status, 200, 'o perfil consome o upload');
+  const endereco = comFoto.dados?.photoUrl ?? '';
+  const enderecoValido = /^\/api\/public\/images\/profile_photo\/[0-9a-f-]{36}\.webp$/.test(endereco);
+  certo(enderecoValido, 'e fica com um caminho na mesma origem, com um nome gerado pelo sistema');
+  // Sem isto, um `endereco` vazio fazia o pedido seguinte ir buscar o index.html do frontend, e a
+  // verificação «a imagem serve-se» passava a dizer que 200 em text/html era uma imagem.
+  if (!enderecoValido) throw new Error(`o perfil não ficou com uma foto publicada (photoUrl: ${JSON.stringify(endereco)})`);
+
+  // Os **bytes**, não só o estado: a primeira versão desta rota devolvia um `Buffer` de um controlador,
+  // o Nest serializava-o como JSON e a resposta era 200 com `{"type":"Buffer","data":[...]}` lá dentro.
+  // Uma verificação que só olhasse para o 200 e para o content-type teria dito que estava tudo bem.
+  const imagem = await fetch(`${BASE}${endereco}`);
+  const bytesImagem = Buffer.from(await imagem.arrayBuffer());
+  igual(imagem.status, 200, 'a imagem serve-se sem sessão (a página pública é anónima)');
+  certo((imagem.headers.get('content-type') ?? '').startsWith('image/webp'), 'anunciada como WebP');
+  certo(
+    bytesImagem.subarray(0, 4).toString('ascii') === 'RIFF' && bytesImagem.subarray(8, 12).toString('ascii') === 'WEBP',
+    'e os bytes são mesmo um WebP: foi re-codificada, não é o PNG que foi enviado',
+  );
+  certo((imagem.headers.get('cache-control') ?? '').includes('immutable'), 'com cache imutável (o nome muda a cada imagem)');
+  certo((imagem.headers.get('x-content-type-options') ?? '').includes('nosniff'), 'e sem sniffing do tipo');
+
+  igual((await publico('/api/public/images/profile_photo/qualquer.webp')).status, 404, 'um nome que não é um UUID dá 404');
+  igual((await publico('/api/public/images/perfil/' + endereco.split('/').pop())).status, 404, 'um fim fora da lista fechada dá 404');
+  certo(
+    (await publico('/api/public/images/profile_photo/..%2f..%2f..%2fetc%2fpasswd')).status >= 400,
+    'e uma tentativa de sair da pasta não serve nada',
+  );
+
+  // Email: com EMAIL_TRANSPORT=ficheiro o envio escreve em `.docker/emails` em vez de sair para a
+  // Internet. Conta-se o que lá está antes e depois — é a prova de que o canal foi até ao fim.
+  const antesDoEmail = readdirSync('.docker/emails').length;
+  const enviado = await editor.pedir('/api/contact-shares', {
+    metodo: 'POST',
+    corpo: { profileId: 'p_paula', channel: 'email', recipient: { name: 'Cliente de Teste', email: `cliente.${SUFIXO}@exemplo.test` } },
+  });
+  certo(enviado.status < 300, 'o envio por email é aceito (sem nenhuma chave do Resend)');
+  const novosFicheiros = readdirSync('.docker/emails').length - antesDoEmail;
+  certo(novosFicheiros >= 2, 'e escreve o email e o anexo .vcf em .docker/emails');
+
+  const historico = await editor.pedir('/api/contact-shares');
+  const ultimo = (historico.dados?.items ?? [])[0];
+  certo(/^.•••@.•••\./.test(ultimo?.recipientMasked ?? ''), 'o histórico mostra o destinatário mascarado (regra 5)');
+  certo(!JSON.stringify(historico.dados).includes(`cliente.${SUFIXO}@exemplo.test`), 'e o endereço completo nunca volta ao cliente');
 } catch (erro) {
   if (erro instanceof LimiteAtingido) {
     await limpar();

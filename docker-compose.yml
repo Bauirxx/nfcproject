@@ -152,6 +152,17 @@ services:
       PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://127.0.0.1:8080}
       # Um proxy à frente: o nginx do serviço `web`.
       TRUST_PROXY_HOPS: '1'
+      # Substitutos locais do Storage e do Resend (ADR-0030). As duas variáveis são recusadas no arranque
+      # com NODE_ENV=production, por isso não há como seguirem para o deploy por distração.
+      UPLOADS_DRIVER: local
+      UPLOADS_LOCAL_DIR: /dados/uploads
+      EMAIL_TRANSPORT: ficheiro
+      EMAIL_LOCAL_DIR: /dados/emails
+    volumes:
+      # Montagens no projeto, não volumes anónimos: as imagens e os emails ficam à vista em `.docker/`,
+      # que está no `.gitignore`. Os emails abrem-se no browser a partir daqui.
+      - ./.docker/uploads:/dados/uploads
+      - ./.docker/emails:/dados/emails
     ports:
       - '127.0.0.1:3000:3000'
 

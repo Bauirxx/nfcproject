@@ -22,6 +22,7 @@ Da primeira vez compila as duas imagens (3 a 5 minutos). Depois:
 | http://127.0.0.1:3000/api/health | o backend, sem passar pelo frontend |
 | http://127.0.0.1:54321/auth/v1 | o Supabase Auth local |
 | `postgresql://postgres@127.0.0.1:54322/postgres` | a base de dados (password em `.docker/env`) |
+| `.docker/uploads` e `.docker/emails` | as imagens publicadas e os emails «enviados» (ADR-0030) |
 
 Nada disto fica visível na rede local: todas as portas são publicadas em `127.0.0.1`.
 
@@ -42,7 +43,7 @@ Logs: `docker compose --env-file .docker/env logs -f api`.
 scripts/docker-verificar.sh
 ```
 
-**67 verificações funcionais** contra o stack de pé, que é a única forma de provar coisas que exigem a
+**86 verificações funcionais** contra o stack de pé, que é a única forma de provar coisas que exigem a
 plataforma inteira (o `pnpm test` não tem servidor; os testes de integração têm PostgreSQL mas não têm
 Auth):
 
@@ -56,6 +57,7 @@ Auth):
 | Ciclo de vida do cartão | token de 128 bits em base64url; `chipUrl` montado no servidor; `active` → público, `lost` e `blocked` → a mesma página neutra com 404 |
 | Página pública e VCF | sem o contacto privado e sem campos internos; vCard 4.0 gerado pelo servidor |
 | Eventos públicos | a lista fechada recusa o resto; e sem token CSRF nem o visitante anónimo passa |
+| Uploads e email locais | um SVG disfarçado de PNG é recusado pelos magic bytes; a foto é publicada em WebP e serve-se sem sessão; um nome fora do padrão ou uma travessia dão 404; o email fica em ficheiro e o destinatário aparece mascarado |
 | Privilégios na base de dados | o `app_backend` não alcança o schema `auth`; não altera nem apaga `audit_logs`; sem contexto de empresa a RLS não devolve nada |
 
 Cria as suas próprias contas e recursos e apaga-os no fim, mesmo quando falha. Não toca nos dados de
@@ -89,29 +91,36 @@ Comece por **`edu.editor@acme.test`** (`company_editor`): não tem MFA e entra s
 | RBAC, verificação de posse, isolamento entre empresas | funciona, com a RLS real |
 | Cartões, perfis, temas, estatísticas, auditoria | funciona |
 | Página pública, VCF, QR Code, eventos | funciona |
-| **Uploads de imagens** | **503 `uploads_unavailable`** — não há Storage local |
-| **Envio de contacto por email** | **503** sem uma `RESEND_API_KEY`; WhatsApp e SMS funcionam (são links abertos no dispositivo) |
+| **Fotos e logótipos (uploads)** | funciona, em disco: `.docker/uploads` (ADR-0030) |
+| **Envio de contacto por email** | funciona, em ficheiro: `.docker/emails` (ADR-0030) |
 | `pg_cron` (anonimização dos destinatários aos 90 dias) | não agenda; a migração 0002 avisa |
 
-As duas primeiras são as únicas partes da plataforma que continuam a precisar do Supabase a sério, e o
-porquê está no [ADR-0029](adr/0029-ambiente-local-em-docker.md): o `storage-api` arrasta o PostgREST, que
-é a Data API que a regra 3 mantém fora do caminho. O que os uploads têm de provar já está provado sem
-Storage, em `apps/api/src/uploads/uploads.integration.test.ts`.
+Nada aqui precisa de uma chave externa. As duas últimas linhas são substitutos locais, decididos no
+[ADR-0030](adr/0030-substitutos-locais-do-storage-e-do-email.md):
 
-### Para ver os uploads e o email a funcionar
+- **As imagens** vão para `.docker/uploads/public-images/<fim>/<uuid>.webp` e servem-se em
+  `/api/public/images/...`. O percurso é o de produção: pedido, validação por magic bytes, quarentena,
+  re-codificação com o `sharp` (WebP sem EXIF) e consumo único. O que muda é só onde os bytes ficam.
+- **Os emails** não saem para a Internet: cada envio escreve um `.html` em `.docker/emails`, que abre no
+  browser e mostra o que o destinatário veria, com o `.vcf` do anexo ao lado. Os limites, a auditoria, a
+  máscara do destinatário e o link de cancelamento são os mesmos.
 
-Ponha as chaves reais em `.docker/env` e refaça só o backend:
+As duas variáveis que os ligam (`UPLOADS_DRIVER=local` e `EMAIL_TRANSPORT=ficheiro`) são **recusadas no
+arranque com `NODE_ENV=production`**: imagens em disco desapareceriam no deploy seguinte, e um email que
+fica num ficheiro é um email que ninguém recebe.
 
 ```sh
-# .docker/env
-SUPABASE_URL_EXTERNO=https://o-seu-projeto.supabase.co   # (ver nota abaixo)
-RESEND_API_KEY=re_...
+open .docker/emails            # os emails «enviados»
+open .docker/uploads           # as imagens publicadas
 ```
 
-O email só precisa da chave do Resend, e para isso basta acrescentar `RESEND_API_KEY` ao serviço `api` no
-`docker-compose.yml`. O Storage exige apontar o `SUPABASE_URL` para o projeto a sério, o que também leva o
-Auth para lá — ou seja, deixa de ser um stack local. Para esse caso use o `apps/api/.env` e o
-`scripts/dev-local.sh`, ou o projeto Supabase diretamente.
+### Com o Supabase e o Resend a sério
+
+Para exercitar o Storage verdadeiro ou enviar emails a valer, ponha as chaves em `.docker/env` e troque as
+variáveis do serviço `api`. Atenção ao que isso implica: apontar o `SUPABASE_URL` ao projeto a sério leva
+**também o Auth** para lá, e o stack deixa de ser local. Para esse caso vale mais o `apps/api/.env` com o
+`scripts/dev-local.sh`. A ida e volta ao Storage real está coberta pelo segundo bloco de
+`apps/api/src/uploads/uploads.integration.test.ts`.
 
 ## Trabalhar no frontend com hot reload
 

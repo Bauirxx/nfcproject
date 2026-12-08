@@ -71,12 +71,21 @@ case "$ACAO" in
       compose down -v
       echo 'Volume da base de dados apagado.'
     fi
+    # As imagens e os emails locais (ADR-0030) vão com eles: ficheiros cujas linhas na base de dados
+    # já não existem só confundem quem vier depois.
+    rm -rf .docker/uploads .docker/emails
+    echo 'Imagens e emails locais apagados.'
     ;;
 esac
 
 echo
 echo '1. Chaves locais'
 node scripts/docker/gerar-chaves.mjs | sed 's/^/  /'
+# Pastas dos substitutos locais do Storage e do Resend (ADR-0030). Criadas aqui, antes do `up`, para
+# ficarem com o dono certo: uma montagem que o Docker cria sozinho pode nascer do root e o contentor,
+# que corre como `node`, não conseguir escrever.
+mkdir -p .docker/uploads .docker/emails
+echo "  $(verde 'OK')   .docker/uploads e .docker/emails prontas"
 
 echo
 echo '2. Imagens e contentores'

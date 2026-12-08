@@ -214,7 +214,8 @@ Estado do contrato segundo o ADR-0004. Todos têm handler e testes na API simula
 | `POST /api/cards/:id/{activate,deactivate,lost,block}` | Confirmado | `cards.ts` | `cardSchema` | nfc_cards, audit_logs | cards |
 | `GET /api/cards/:id/history` | Inferido | `cards.ts` | `cardHistorySchema` | nfc_cards (histórico), audit_logs | cards |
 | `GET`/`POST /api/profiles`, `GET`/`PATCH /api/profiles/:id` | Confirmado | `profiles.ts` | `profile*Schema` | digital_profiles, social_links, profile_themes, users | profiles, themes |
-| `POST /api/uploads/sign`, `PUT /api/uploads/:fileId` | Confirmado / inferido | `uploads.ts` | `uploadSign*Schema` | Supabase Storage (quarentena e público) | profiles, companies, themes |
+| `POST /api/uploads/sign`, `PUT /api/uploads/:fileId` | Confirmado / inferido | `uploads.ts` | `uploadSign*Schema` | `ObjectStore`: Supabase Storage, ou disco com `UPLOADS_DRIVER=local` (ADR-0030) | profiles, companies, themes |
+| `GET /api/public/images/:purpose/:file` | Confirmado | `local-images.controller.ts` | — (nome validado por padrão) | ficheiros de `UPLOADS_LOCAL_DIR` | página pública e painel, pelo `photoUrl`/`logoUrl` |
 | `POST`/`GET /api/contact-shares` | Confirmado / inferido | `contact-shares.ts` | `contactShare*Schema` | contact_shares, analytics_events, audit_logs | contact-sending, página pública (dono) |
 | `GET /api/analytics/summary` | Confirmado | `analytics.ts` | `analyticsQuerySchema`, `analyticsSummarySchema` | analytics_events, nfc_cards, companies | dashboard, analytics |
 | `GET /api/audit` | Confirmado | `audit.ts` | `auditQuerySchema`, `auditPageSchema` | audit_logs | audit |
@@ -278,7 +279,7 @@ Inferido: o substituto de `auth.users` tem só as colunas que as migrações lee
 depender de outra coisa do Supabase, falha nestes scripts — que é onde deve falhar. O cluster local não tem
 `pg_cron`: a migração 0002 avisa e o agendamento da anonimização só se confirma no Supabase.
 
-## 6.5 Stack local em Docker e imagens de deploy (confirmado, ADR-0029)
+## 6.5 Stack local em Docker e imagens de deploy (confirmado, ADR-0029 e ADR-0030)
 
 Levanta a plataforma inteira, **com o Supabase Auth a sério**: é o único modo em que o login funciona
 contra o backend real fora de produção. As duas imagens são também o artefacto de deploy.
@@ -293,16 +294,23 @@ contra o backend real fora de produção. As duas imagens são também o artefac
 | `docker/supabase-gateway.conf` | `/auth/v1` → GoTrue (a barra final retira o prefixo) e `/storage/v1` → 501. **Não há `/rest/v1`**: a Data API não é usada (regra 3) e um pedido a ela tem de falhar, não ser reencaminhado | serviço `auth` |
 | `docker/db-init/00-papeis-e-schemas.sh` | Corre uma vez, na criação do volume: extensões, papéis (`app_backend` sem BYPASSRLS/SUPERUSER/CREATEDB, `anon`, `authenticated`, `service_role`, `supabase_auth_admin`), schema `auth` para o GoTrue e o substituto mínimo de `storage.buckets` que a migração 0003 escreve. O `app_backend` **não** recebe nada sobre `auth` | passwords do ambiente (`.docker/env`) |
 | `scripts/docker-local.sh` | Ponto de entrada: chaves, build, `up --wait`, dados de demonstração, contas, espelho da 0006 e **11 verificações** (CSP, 404 neutro, contacto privado fora da página pública, painel a exigir sessão, `app_backend` sem BYPASSRLS, nenhuma política para anon/authenticated). `--recriar`, `--parar`, `--estado`, `--sem-build` | Docker; `docker-compose.yml`; `scripts/docker/` |
-| `scripts/docker-verificar.sh` + `scripts/docker/verificar.mjs` | **67 verificações funcionais** contra o stack de pé: sessão e CSRF, cookies da regra 1, RBAC por papel, MFA TOTP de ponta a ponta contra o GoTrue, isolamento entre empresas pela API (com recursos da Beta **criados de propósito**, para o 404 não passar por inexistência), ciclo de vida do cartão, página pública, VCF, eventos, e os privilégios do `app_backend` na base de dados. Cria e apaga as suas contas; reinicia a API para limpar os contadores de tentativas em memória | Docker; `.docker/env`; `apps/web/src/mocks/totp.ts` |
+| `scripts/docker-verificar.sh` + `scripts/docker/verificar.mjs` | **86 verificações funcionais** contra o stack de pé: sessão e CSRF, cookies da regra 1, RBAC por papel, MFA TOTP de ponta a ponta contra o GoTrue, isolamento entre empresas pela API (com recursos da Beta **criados de propósito**, para o 404 não passar por inexistência), ciclo de vida do cartão, página pública, VCF, eventos, **uploads e email com os substitutos locais** (incluindo os bytes da imagem servida, não só o estado), e os privilégios do `app_backend` na base de dados. Cria e apaga as suas contas; reinicia a API para limpar os contadores de tentativas em memória | Docker; `.docker/env`; `apps/web/src/mocks/totp.ts` |
 | `scripts/docker/gerar-chaves.mjs` | Gera `.docker/env` (modo 600, no `.gitignore`): passwords do PostgreSQL, `JWT_SECRET`, chaves `anon` e `service_role` (JWT HS256) e `IP_HASH_SECRET`. Aleatórios **por máquina**: nada com aspeto de segredo entra no Git (regra 9) | `node:crypto` |
 | `scripts/docker/semear-contas.mjs` | Cria as contas no GoTrue pela rota de administração, com o papel e a empresa no `app_metadata` (regra 2). Importa `apps/web/src/mocks/credentials.ts` — a fonte que já existia — em vez de criar literais novos. Idempotente | `.docker/env`; `apps/web/src/mocks/credentials.ts` |
 | `apps/web/content-security-policy.ts` | A CSP de produção, num módulo só para ela: é consumida pelo `vite.config.ts` e copiada à mão para `vercel.json` e para o nginx (ficheiros de configuração não importam TypeScript) | — |
 | `apps/web/src/test/security-headers.test.ts` | Compara as **três** cópias (Vite, Vercel, nginx) e confirma que cada `location` do nginx inclui os cabeçalhos. Fora do `tsconfig.json` porque lê ficheiros do disco, como o `tokens.test.ts` | `content-security-policy.ts`, `vercel.json`, `docker/web-*.conf` |
 
-O que **não** funciona neste stack, e está declarado: os **uploads** (não há Storage; o gateway responde
-501 e o backend converte em 503 `uploads_unavailable`), o **email** do envio de contacto (precisa de uma
-chave do Resend) e o `pg_cron`. O MFA das contas é configurado no primeiro login, porque o GoTrue gera a
-sua própria chave TOTP — as de `docs/chaves-de-demonstracao.md` são da API simulada.
+Os **uploads** e o **email** funcionam com os substitutos locais do ADR-0030 (`UPLOADS_DRIVER=local` e
+`EMAIL_TRANSPORT=ficheiro`, montados em `.docker/uploads` e `.docker/emails`). Continua a não funcionar o
+`pg_cron`, e o Supabase Storage a sério só é exercitado pelo 2.º bloco de `uploads.integration.test.ts`.
+O MFA das contas é configurado no primeiro login, porque o GoTrue gera a sua própria chave TOTP — as de
+`docs/chaves-de-demonstracao.md` são da API simulada.
+
+| Ficheiro | Papel | Depende de |
+|----------|-------|------------|
+| `apps/api/src/uploads/object-store.ts` | Interface `ObjectStore` (`configured`, `putObject`, `removeObjects`), o `LocalObjectStore` em disco, o `isSafeObjectPath` (um ou dois segmentos, sem `..`, sem absolutos) e o provider que escolhe pelo `UPLOADS_DRIVER`. Grava com `flag: 'wx'`: não substitui, como o `upsert: false` do Storage | `config/env.ts`; `node:fs/promises` |
+| `apps/api/src/uploads/local-images.controller.ts` | `GET /api/public/images/:purpose/:file`, público e só de leitura. Valida o nome **outra vez** (lista fechada de fins, UUID minúsculo, `.webp`) e devolve `StreamableFile` — um `Buffer` devolvido de um controlador sairia como JSON. `Cache-Control: immutable` | `object-store.ts`; `shared/constants` (`UPLOAD_PURPOSES`) |
+| `apps/api/src/email/email.service.ts` (`write`) | Com `EMAIL_TRANSPORT=ficheiro`, escreve o `.html` (cabeçalho escapado + corpo do modelo fixo) e o `.vcf` do anexo em `EMAIL_LOCAL_DIR`, em vez de chamar o Resend. O `configured` passa a ser verdadeiro, logo o canal email deixa de dar 503 | `config/env.ts`; `node:fs/promises` |
 
 ## 6.1 CI e cadeia de fornecimento (confirmado, ADR-0020)
 
@@ -341,7 +349,7 @@ sua própria chave TOTP — as de `docs/chaves-de-demonstracao.md` são da API s
 | Qualquer ficheiro de `supabase/migrations/` | `scripts/test-migrations.sh` **e** `scripts/test-integration.sh` (local, ou o job `migrations` do CI): o primeiro aplica tudo a um PostgreSQL limpo duas vezes e verifica a regra 3; o segundo corre o código do backend contra o schema migrado |
 | `scripts/lib/postgres-temporario.sh` | `scripts/test-migrations.sh` e `scripts/test-integration.sh`: os dois scripts partilham-no, por isso quebram em conjunto |
 | `apps/api/src/database/database.service.ts` | `database.service.test.ts` (as quatro combinações do loopback mais as três do `DATABASE_SSL`), `config/env.test.ts` (a recusa em produção) e `scripts/test-integration.sh`: uma ligação mal configurada só se vê contra uma base de dados a sério |
-| `apps/api/src/uploads/uploads.service.ts` | `uploads.test.ts` e `scripts/test-integration.sh`. Se passar a usar outra função do `SupabaseAdminService`, **atualizar o `fakeStorage()`**: senão o bloco local do `uploads.integration.test.ts` passa a provar menos do que diz (ADR-0028) |
+| `apps/api/src/uploads/uploads.service.ts` | `uploads.test.ts`, `object-store.test.ts` e `scripts/test-integration.sh`. Se o armazenamento precisar de um método novo, **acrescentá-lo ao `ObjectStore`, ao `LocalObjectStore` e ao `fakeStorage()`**: senão o bloco local do `uploads.integration.test.ts` passa a provar menos do que diz (ADR-0028), ou o driver local deixa de servir (ADR-0030) |
 | `apps/api/src/test/integration.ts` | `scripts/test-integration.sh` (os sete ficheiros), e com `.env` o modo Supabase: os dois canais têm de continuar a dar o mesmo resultado |
 | `apps/web/content-security-policy.ts`, `vercel.json` ou `docker/web-*.conf` | `apps/web/src/test/security-headers.test.ts`: as três cópias da CSP têm de concordar. Mudar uma e não as outras deixa um dos caminhos sem proteção, em silêncio |
 | `docker/*.Dockerfile`, `docker-compose.yml` ou `docker/db-init/` | `scripts/docker-local.sh --recriar` (11 verificações), `scripts/docker-verificar.sh` (67) e o job `images` do CI. Um Dockerfile não tem typecheck nem lint: só parte quando alguém o constrói |
