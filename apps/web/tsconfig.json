@@ -7,6 +7,6 @@
     }
   },
   "include": ["src"],
-  // Lê o `index.css` do disco, logo corre em Node: fica no tsconfig.node.json.
-  "exclude": ["src/styles/tokens.test.ts"]
+  // Leem ficheiros do disco, logo correm em Node: ficam no tsconfig.node.json.
+  "exclude": ["src/styles/tokens.test.ts", "src/test/security-headers.test.ts"]
 }

@@ -4,22 +4,15 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { loadEnv, type Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
+import { CONTENT_SECURITY_POLICY } from './content-security-policy';
 
 // Política que o alojamento deve aplicar em produção (ADR-0006). O `vite preview` aplica-a
 // para que os testes de ponta a ponta falhem se o código deixar de ser compatível.
-export const CONTENT_SECURITY_POLICY = [
-  "default-src 'self'",
-  "script-src 'self'",
-  "style-src 'self'",
-  "img-src 'self' data: blob: https:",
-  "font-src 'self'",
-  "connect-src 'self'",
-  "worker-src 'self'",
-  "object-src 'none'",
-  "base-uri 'self'",
-  "form-action 'self'",
-  "frame-ancestors 'none'",
-].join('; ');
+//
+// O valor está em `content-security-policy.ts`: o `vercel.json` e o nginx do Docker têm de ter o mesmo,
+// e um teste compara os três (`src/test/security-headers.test.ts`). Daqui continua a ser exportado para
+// quem já o importava deste ficheiro.
+export { CONTENT_SECURITY_POLICY } from './content-security-policy';
 
 const rootDir = fileURLToPath(new URL('.', import.meta.url));
 const mswWorkerFile = fileURLToPath(new URL('./mocks-static/mockServiceWorker.js', import.meta.url));
