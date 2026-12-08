@@ -195,8 +195,21 @@ verificar 'a base de dados não tem cartões semeados' '0' \
   "$(psql_db -tAc 'select count(*) from app.cards' | tr -d '[:space:]')"
 verificar 'o painel exige sessão' '401' \
   "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORTA_WEB/api/profiles")"
-verificar 'a configuração do nginx do frontend é válida' 'ok' \
-  "$(compose exec -T web nginx -t 2>&1 | grep -q 'syntax is ok' && echo ok || echo nao)"
+# Com tentativas: o `up --wait` pode devolver com o `web` ainda a ser recriado (ele depende do `api`, e
+# uma alteração no ambiente recria os dois), e um `exec` num contentor que ainda não está a correr falha.
+# Sem isto a verificação acusava uma configuração inválida que estava boa.
+nginx_valido() {
+  local tentativa
+  for tentativa in $(seq 1 10); do
+    if compose exec -T web nginx -t 2>&1 | grep -q 'syntax is ok'; then
+      echo ok
+      return 0
+    fi
+    sleep 1
+  done
+  echo nao
+}
+verificar 'a configuração do nginx do frontend é válida' 'ok' "$(nginx_valido)"
 verificar 'o Supabase Auth local está de pé' '200' \
   "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORTA_AUTH/health")"
 verificar 'a ligação da aplicação é com app_backend' 'app_backend' \
