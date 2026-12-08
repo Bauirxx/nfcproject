@@ -70,6 +70,27 @@ export const envSchema = z.object({
    * nunca se desliga a verificação num ambiente real.
    */
   DATABASE_SSL: z.enum(['require', 'disable']).optional(),
+  /**
+   * Onde ficam as imagens dos uploads (regra 8). Por omissão, `supabase`: o Supabase Storage.
+   *
+   * `local` guarda-as em disco, em `UPLOADS_LOCAL_DIR`, e serve-as em `/api/public/images/`. Serve só ao
+   * stack local em Docker (ADR-0030), onde não há Storage — o `storage-api` arrastaria a Data API que a
+   * regra 3 mantém fora do caminho. Em produção é **recusado no arranque** (ver `loadEnv`): as imagens
+   * de um alojamento efémero como o Render desapareciam no deploy seguinte.
+   */
+  UPLOADS_DRIVER: z.enum(['supabase', 'local']).optional(),
+  /** Pasta do driver `local`, dentro do contentor (por exemplo `/dados/uploads`). */
+  UPLOADS_LOCAL_DIR: z.string().min(1).max(300).optional(),
+  /**
+   * Como sai o email (regra 5). Por omissão, `resend`: POST para a API do Resend.
+   *
+   * `ficheiro` escreve cada email em `EMAIL_LOCAL_DIR` em vez de o enviar, para se poder abrir no browser
+   * sem nenhuma chave e sem nada sair da máquina (ADR-0030). Em produção é **recusado no arranque**: um
+   * envio que fica num ficheiro é um envio que o destinatário nunca recebe.
+   */
+  EMAIL_TRANSPORT: z.enum(['resend', 'ficheiro']).optional(),
+  /** Pasta do transporte `ficheiro`, dentro do contentor (por exemplo `/dados/emails`). */
+  EMAIL_LOCAL_DIR: z.string().min(1).max(300).optional(),
   /** Máximo de ligações do pool; o pooler do Supabase também limita. */
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).default(5),
   /**
@@ -112,6 +133,20 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     if (env.DATABASE_SSL === 'disable') {
       throw new Error('Configuração de ambiente inválida: DATABASE_SSL=disable não é permitido em produção.');
     }
+    // Os substitutos locais do ADR-0030 são só para a máquina de quem desenvolve.
+    if (env.UPLOADS_DRIVER === 'local') {
+      throw new Error('Configuração de ambiente inválida: UPLOADS_DRIVER=local não é permitido em produção.');
+    }
+    if (env.EMAIL_TRANSPORT === 'ficheiro') {
+      throw new Error('Configuração de ambiente inválida: EMAIL_TRANSPORT=ficheiro não é permitido em produção.');
+    }
+  }
+  // Um driver escolhido sem a pasta onde escrever falharia no primeiro upload, não no arranque.
+  if (env.UPLOADS_DRIVER === 'local' && !env.UPLOADS_LOCAL_DIR) {
+    throw new Error('Configuração de ambiente inválida: UPLOADS_DRIVER=local exige UPLOADS_LOCAL_DIR.');
+  }
+  if (env.EMAIL_TRANSPORT === 'ficheiro' && !env.EMAIL_LOCAL_DIR) {
+    throw new Error('Configuração de ambiente inválida: EMAIL_TRANSPORT=ficheiro exige EMAIL_LOCAL_DIR.');
   }
   return env;
 }

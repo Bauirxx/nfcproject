@@ -78,6 +78,54 @@ describe('loadEnv', () => {
     });
   });
 
+  describe('UPLOADS_DRIVER e EMAIL_TRANSPORT (ADR-0030)', () => {
+    const producao = {
+      NODE_ENV: 'production',
+      SUPABASE_URL: 'https://proj.supabase.co',
+      SUPABASE_ANON_KEY: 'chave',
+      DATABASE_URL: 'postgresql://app_backend.x:p@host:5432/postgres',
+      IP_HASH_SECRET: 'x'.repeat(32),
+    };
+
+    it('por omissão não estão definidos: Supabase Storage e Resend', () => {
+      const env = loadEnv({});
+      expect(env.UPLOADS_DRIVER).toBeUndefined();
+      expect(env.EMAIL_TRANSPORT).toBeUndefined();
+    });
+
+    it('aceita os substitutos locais fora de produção, com a pasta', () => {
+      const env = loadEnv({
+        UPLOADS_DRIVER: 'local',
+        UPLOADS_LOCAL_DIR: '/dados/uploads',
+        EMAIL_TRANSPORT: 'ficheiro',
+        EMAIL_LOCAL_DIR: '/dados/emails',
+      });
+      expect(env.UPLOADS_DRIVER).toBe('local');
+      expect(env.EMAIL_TRANSPORT).toBe('ficheiro');
+    });
+
+    it('recusa-os em produção: a aplicação não arranca', () => {
+      // Imagens em disco desapareceriam no deploy seguinte de um alojamento efémero, e um email escrito
+      // num ficheiro é um email que o destinatário nunca recebe.
+      expect(() => loadEnv({ ...producao, UPLOADS_DRIVER: 'local', UPLOADS_LOCAL_DIR: '/dados/uploads' })).toThrow(
+        /UPLOADS_DRIVER=local/,
+      );
+      expect(() => loadEnv({ ...producao, EMAIL_TRANSPORT: 'ficheiro', EMAIL_LOCAL_DIR: '/dados/emails' })).toThrow(
+        /EMAIL_TRANSPORT=ficheiro/,
+      );
+    });
+
+    it('recusa um driver local sem pasta: falharia no primeiro upload, não no arranque', () => {
+      expect(() => loadEnv({ UPLOADS_DRIVER: 'local' })).toThrow(/UPLOADS_LOCAL_DIR/);
+      expect(() => loadEnv({ EMAIL_TRANSPORT: 'ficheiro' })).toThrow(/EMAIL_LOCAL_DIR/);
+    });
+
+    it('recusa um valor fora das duas opções', () => {
+      expect(() => loadEnv({ UPLOADS_DRIVER: 's3' })).toThrow(/UPLOADS_DRIVER/);
+      expect(() => loadEnv({ EMAIL_TRANSPORT: 'smtp' })).toThrow(/EMAIL_TRANSPORT/);
+    });
+  });
+
   describe('PUBLIC_APP_URL', () => {
     it.each(['https://nfc.exemplo.test', 'http://localhost:5173', 'http://127.0.0.1:5173', 'http://[::1]:5173'])(
       'aceita %s (HTTPS, ou HTTP no próprio computador)',
