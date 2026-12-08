@@ -1,0 +1,33 @@
+# O contexto de build só precisa do código e dos manifestos. Tudo o que é segredo, estado local ou
+# resultado de um build na máquina fica de fora (CLAUDE.md, regra 9: nenhum segredo nas imagens).
+.git
+.github
+node_modules
+**/node_modules
+dist
+**/dist
+build
+coverage
+**/coverage
+*.tsbuildinfo
+
+# Segredos e estado local
+.env
+.env.*
+!.env.example
+.docker/
+.dev/
+nfc-backups/
+*.dump
+*.dump.gpg
+*.dump.gpg.sha256
+*.sql.gz
+
+# Resultados de testes e ferramentas
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+.vscode
+.idea
+.DS_Store

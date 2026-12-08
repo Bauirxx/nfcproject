@@ -139,6 +139,8 @@ export default tseslint.config(
       'apps/api/**/*.ts',
       'apps/api/*.mjs',
       'packages/shared/**/*.ts',
+      // Scripts de operação, incluindo os do stack em Docker (ADR-0029).
+      'scripts/**/*.mjs',
       '*.mjs',
     ],
     languageOptions: { globals: globals.node },

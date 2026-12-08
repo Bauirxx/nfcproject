@@ -19,6 +19,9 @@ playwright/.cache/
 .env.*
 !.env.example
 
+# Stack local em Docker (ADR-0029): passwords e chaves JWT geradas por máquina.
+.docker/
+
 # Cópias da base de dados (ADR-0022): nunca no repositório, nem cifradas.
 *.dump
 *.dump.gpg
