@@ -63,11 +63,13 @@ export class UploadsService {
     @Inject(ENV) env: Env,
   ) {
     // Com o driver local (ADR-0030) o endereço é um caminho na mesma origem, servido pelo backend.
+    // O Storage pode estar noutro projeto que não o do Auth (ADR-0031).
+    const storageOrigin = env.SUPABASE_STORAGE_URL ?? env.SUPABASE_URL;
     this.publicBase =
       env.UPLOADS_DRIVER === 'local'
         ? LOCAL_PUBLIC_BASE
-        : env.SUPABASE_URL
-          ? `${env.SUPABASE_URL}/storage/v1/object/public/${PUBLIC_BUCKET}/`
+        : storageOrigin
+          ? `${storageOrigin}/storage/v1/object/public/${PUBLIC_BUCKET}/`
           : null;
   }
 

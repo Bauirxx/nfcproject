@@ -23,8 +23,8 @@ Atualizado em 2026-12-08. **Para retomar noutro PC, comece pela secção «Regis
 - Base de dados:
   - o backend liga-se como `app_backend`, sem BYPASSRLS, com RLS por transação (`app.company_id`);
   - a service_role só é usada no `SupabaseAdminService` (convites, membros, Storage; ADR-0017).
-- **Três modos locais** (`docs/desenvolvimento-local.md`): API simulada (`pnpm dev`, MSW), backend leve (`scripts/dev-local.sh`, só a página pública) e **stack completo em Docker** (`scripts/docker-local.sh`, com Supabase Auth a sério — é o único onde o login funciona contra o backend real; ADR-0029 e ADR-0030, `docs/docker.md`). Nesse modo **funciona tudo**: as imagens vão para disco e os emails para ficheiro, sem nenhuma chave externa.
-- Decisões em `docs/adr/0001` a `0030`; grafo em `docs/codebase-graph.md`; requisitos em `docs/requirements.md`.
+- **Três modos locais** (`docs/desenvolvimento-local.md`): API simulada (`pnpm dev`, MSW), backend leve (`scripts/dev-local.sh`, só a página pública) e **stack completo em Docker** (`scripts/docker-local.sh`, com Supabase Auth a sério — é o único onde o login funciona contra o backend real; ADR-0029 e ADR-0030, `docs/docker.md`). Nesse modo **funciona tudo**, sem nenhuma chave externa, e **sem dados de demonstração**: a base de dados arranca vazia e a primeira conta de administrador é criada por quem levanta o stack (ADR-0031).
+- Decisões em `docs/adr/0001` a `0031`; grafo em `docs/codebase-graph.md`; requisitos em `docs/requirements.md`.
 - Operação:
   - CI de segurança: `docs/ci.md`;
   - cópias de segurança: `docs/backup.md`;
@@ -76,7 +76,8 @@ O que mais existe e está verificado:
 
 | Tarefa | Estado | O que falta |
 | --- | --- | --- |
-| T-BE-18 Uploads e email em local (ADR-0030) | Concluída | 194 testes unitários da API, 86 verificações funcionais contra o stack, e o caminho do utilizador verificado num Chromium a sério contra o stack: escolher ficheiro, recortar, guardar, e a foto aparece no editor e na página pública em 512 px WebP, sem erros de consola. `UPLOADS_DRIVER=local` e `EMAIL_TRANSPORT=ficheiro` recusados em produção |
+| T-BE-19 Stack local sem demonstração, Storage/email verdadeiros possíveis (ADR-0031) | Concluída | Base de dados vazia confirmada por SQL depois de duas execuções da verificação (`empresas=0 perfis=0 cartoes=0 contas=1`); 99 verificações funcionais; a conta de plataforma, as empresas e os convites criados pela API |
+| T-BE-18 Uploads e email em local (ADR-0030) | Concluída | 194 testes unitários da API, 99 verificações funcionais contra o stack, e o caminho do utilizador verificado num Chromium a sério contra o stack: escolher ficheiro, recortar, guardar, e a foto aparece no editor e na página pública em 512 px WebP, sem erros de consola. `UPLOADS_DRIVER=local` e `EMAIL_TRANSPORT=ficheiro` recusados em produção |
 | T-BE-17 Stack em Docker e imagens de deploy (ADR-0029) | Em desenvolvimento | Critérios 1 a 5 verificados em local a 2026-12-08 (login e painel contra o backend real, gitleaks limpo no que é versionado, `app_backend` sem BYPASSRLS, `DATABASE_SSL=disable` recusado em produção, as três cópias da CSP comparadas por teste). Falta: o job `images` correr no CI (depende do pull request) |
 | T-BE-05 Página pública no backend | Em revisão | Confirmar `TRUST_PROXY_HOPS=2` nos logs de produção (o IP certo nos limites) |
 | T-BE-09 Cópias de segurança (ADR-0022) | Em testes | Critérios 1 e 2 cumpridos (scripts testados nos dois sistemas; primeira cópia feita a 2026-11-20). Falta ao dono: copiar a cópia para fora do Mac e o primeiro restauro num projeto Supabase de teste (`docs/backup.md`, secção 3) |
@@ -116,7 +117,7 @@ Fase 5 (antes de gravar os chips definitivos):
 
 ## Decisões
 
-Ver `docs/adr/` (0001 a 0030). A estratégia de testes e a API simulada estão no ADR-0009; os códigos de erro da API simulada a confirmar pelo backend estão no complemento do ADR-0004. O ambiente local em Docker e as imagens de deploy estão no ADR-0029; os substitutos locais do Storage e do email, no ADR-0030.
+Ver `docs/adr/` (0001 a 0031). A estratégia de testes e a API simulada estão no ADR-0009; os códigos de erro da API simulada a confirmar pelo backend estão no complemento do ADR-0004. O ambiente local em Docker e as imagens de deploy estão no ADR-0029; os substitutos locais do Storage e do email, no ADR-0030; o arranque sem dados de demonstração, no ADR-0031.
 
 Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
 
@@ -126,6 +127,14 @@ Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
 
 ## Alterações recentes
 
+- 2026-12-08: **O stack local deixou de ter dados de demonstração (T-BE-19, ADR-0031).**
+  - O pedido foi explícito: nada de mocks nem de valores fixos, o sistema a funcionar como foi desenhado. Convém separar o que havia: a API simulada (MSW) **nunca entrou no produto** — só existe com `__API_MOCKING__`, que o `define` do Vite elimina do build, e o `docker/web.Dockerfile` falha a compilação se o service worker aparecer no `dist`. O que existia de facto eram **dados semeados** no stack local: duas empresas, um perfil, dois cartões com tokens fixos e cinco contas `.test`, inseridos por SQL.
+  - **Agora arranca vazio.** A única coisa criada é a primeira conta de `platform_admin` — porque não há registo público (regra 1) e alguém tem de ser o primeiro. É criada pela rota de administração do Auth, com o papel no `app_metadata`, como o backend faz nos convites. Só o email fica em `.docker/env`; a palavra-passe é pedida no terminal (ou vem em `ADMIN_PASSWORD`) e **não é escrita em ficheiro nenhum**.
+  - **A verificação funcional deixou de depender de dados semeados.** Tem uma secção 0 que monta o seu próprio mundo pela API: conta de plataforma, MFA configurado, duas empresas criadas com `POST /api/companies`, e as contas de administrador que o backend convidou ao criar cada uma (a palavra-passe é posta pela rota de administração, que é o que a aceitação do convite faz). Isto acrescentou verificações que faltavam, e das boas: **sem o segundo fator o `platform_admin` não cria empresas**, criar a empresa **convida** o administrador dela, e o papel do convite é escrito pelo servidor. 78 → **90 verificações** pelos endpoints, mais 9 na base de dados.
+  - **Um constrangimento desenhou a forma final:** o limite de 5 tentativas de login por minuto por IP (regra 1) dá cinco sessões por execução, e são exatamente as que a verificação usa. Por isso os recursos da segunda empresa são criados pelo administrador dela, com a sessão que a secção do MFA já abriu, em vez de por uma conta à parte.
+  - **Uma propriedade descoberta ao escrever a limpeza: uma empresa com histórico não se apaga, nem pelo superutilizador.** A chave estrangeira do `audit_logs` é `on delete set null` e o gatilho append-only recusa esse próprio UPDATE — a regra 11 é mais forte do que se tinha percebido. A limpeza desliga o gatilho dentro de uma transação, apaga só os registos das empresas da verificação, apaga-as, volta a ligá-lo e **confirma que ficou ligado**. Fica registado para a fase 5: não há forma de desativar nem apagar uma empresa pela API; se for preciso, é desativação, não eliminação.
+  - **O Storage pode agora estar noutro projeto que não o do Auth** (`SUPABASE_STORAGE_URL` + `SUPABASE_STORAGE_SERVICE_ROLE_KEY`): é o que permite, em local, as imagens no Supabase Storage verdadeiro e o email pelo Resend, sem levar o Auth e a base de dados para o projeto remoto. Em produção ficam vazias e nada muda.
+  - **Uma variável vazia passou a ser uma variável não definida** no `loadEnv`: o compose e os painéis de alojamento passam `CHAVE=` para o que não está preenchido, e uma chave vazia fazia o arranque falhar com `too_short` em vez de a aplicação seguir sem essa capacidade.
 - 2026-12-08: **Uploads e email a funcionar em local, sem nenhuma chave externa (T-BE-18, ADR-0030).**
   - O que faltava para o sistema ser utilizável na máquina de quem o desenvolve: o `UploadsService` grava no Supabase Storage e o `EmailService` faz POST para o Resend, por isso as fotos de perfil e o canal email respondiam 503 no stack local. Num produto que é um cartão de visita digital, não poder pôr uma foto não é um detalhe.
   - **Armazenamento:** o `UploadsService` deixou de depender do `SupabaseAdminService` e passou a depender de uma interface de três métodos (`uploads/object-store.ts`). Com `UPLOADS_DRIVER=local`, os objetos vão para `<UPLOADS_LOCAL_DIR>/<bucket>/<path>`. Tudo o que importa — posse, quarentena, re-codificação com o `sharp`, consumo único — continua onde estava. A interface não é nova: o teste de integração já passava um duplo com exatamente estes três métodos.
@@ -147,7 +156,7 @@ Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
   - **Dois defeitos reais encontrados e corrigidos pelo caminho:**
     1. o contentor do frontend **não arrancava** se o backend não resolvesse: com o nome escrito no `proxy_pass`, o nginx resolve-o no arranque e recusa-se a subir. Em produção, a API em baixo levaria o frontend com ela, e a página pública (cujo HTML não precisa de backend) deixava de ser servida. O destino passou a estar numa variável com `resolver`: o frontend fica de pé e só `/api` dá 502;
     2. `scripts/test-integration.sh` usava uma porta fixa (55433) e morria com «could not start server» quando estava ocupada — foi o que aconteceu com um contentor PostgreSQL de outro projeto. `scripts/lib/postgres-temporario.sh` passou a procurar a primeira porta livre e a mostrar o log do `pg_ctl` quando falha.
-  - **`scripts/docker-verificar.sh`: 86 verificações funcionais** contra o stack de pé, que é a única forma de provar o que exige a plataforma inteira — o `pnpm test` não tem servidor e os testes de integração têm PostgreSQL mas não têm Auth. Cobre sessão e CSRF, os cookies da regra 1, RBAC por papel, **MFA TOTP de ponta a ponta contra o GoTrue** (inclusive o segundo passo de um login seguinte), isolamento entre empresas pela API, ciclo de vida do cartão, página pública, VCF, eventos e os privilégios do `app_backend` na base de dados. Cria e apaga as suas próprias contas.
+  - **`scripts/docker-verificar.sh`: 99 verificações funcionais** contra o stack de pé, que é a única forma de provar o que exige a plataforma inteira — o `pnpm test` não tem servidor e os testes de integração têm PostgreSQL mas não têm Auth. Cobre o arranque da plataforma, sessão e CSRF, os cookies da regra 1, RBAC por papel, **MFA TOTP de ponta a ponta contra o GoTrue** (inclusive o segundo passo de um login seguinte), isolamento entre empresas pela API, ciclo de vida do cartão, página pública, VCF, eventos, uploads, email e os privilégios do `app_backend` na base de dados. Cria o seu próprio mundo pela API e apaga-o no fim (ADR-0031).
   - **Três defeitos no próprio script, encontrados e corrigidos** — vale registá-los porque todos faziam verificações passar ou falhar por motivos errados: (1) a conta da Beta era `company_admin`, que exige MFA, por isso o login ficava a meio, os recursos não nasciam e os quatro testes de isolamento **passavam por os ids serem `undefined`**, não por serem de outra empresa (agora é `company_editor` e o script aborta se os recursos não nascerem); (2) com `pipefail`, um `psql` que falha — o resultado *esperado* nos testes de privilégios — fazia o pipeline devolver erro mesmo quando o `grep` encontrava a mensagem, e três verificações diziam o contrário do que viam; (3) os testes de append-only do `audit_logs` corriam sem contexto de empresa, onde a RLS filtra tudo e um `update` afeta 0 linhas **sem erro**: não mediam nada. As três do bloco da base de dados foram depois confirmadas por mutação — conceder os privilégios ao `app_backend` fá-las falhar, e revogá-los volta a passar.
   - O script **reinicia o backend antes de começar**, de propósito: os limites de tentativas são contadores em memória (5 logins por minuto por IP, regra 1) e a verificação faz 5 logins. Sem o reinício, duas execuções no mesmo minuto davam vinte falhas sem relação aparente. Duas execuções seguidas passam.
   - Ficaram de fora os **uploads** e o **email**, as duas únicas partes que ainda apontavam para serviços externos. Resolvido no mesmo dia pela T-BE-18 (ADR-0030), na entrada acima.
@@ -408,7 +417,7 @@ Verificado a 2026-12-08:
 - `pnpm typecheck`: sem erros.
 - `pnpm lint`: sem erros nem avisos.
 - `pnpm test`: **619 testes a passar** (91 em `packages/shared`, 371 em `apps/web`, 157 em `apps/api`; mais 46 de integração ignorados sem `DB_INTEGRATION=1`). O «593» aqui registado a 2026-12-04 estava desatualizado em 7: a soma usava 143 na API, quando já eram 150.
-- `scripts/docker-local.sh`: **11 verificações a passar** e o stack completo de pé. `scripts/docker-verificar.sh`: **86 verificações funcionais a passar**, duas execuções seguidas, com as três do bloco da base de dados confirmadas por mutação. Verificado à mão por `curl` e no browser: login (cookies HttpOnly, refresh restrito a `/api/auth`), fluxo completo do MFA contra o GoTrue real, RBAC (403 cruzado), isolamento entre empresas (404), página pública sem o contacto privado, cartão bloqueado com 404 neutro, e nenhum erro de consola no painel.
+- `scripts/docker-local.sh`: **11 verificações a passar** e o stack completo de pé. `scripts/docker-verificar.sh`: **99 verificações funcionais a passar**, duas execuções seguidas, com as três do bloco da base de dados confirmadas por mutação. Verificado à mão por `curl` e no browser: login (cookies HttpOnly, refresh restrito a `/api/auth`), fluxo completo do MFA contra o GoTrue real, RBAC (403 cruzado), isolamento entre empresas (404), página pública sem o contacto privado, cartão bloqueado com 404 neutro, e nenhum erro de consola no painel.
 - gitleaks 8.30.1 (em contentor): 8 ocorrências, **todas em ficheiros ignorados pelo Git** (`.docker/env` e `apps/web/dist/`); zero no que seria commitado.
 - `pnpm --filter @nfc-business/web test:e2e`: **54 execuções a passar** (27 testes × `desktop` e `mobile-360`), contra o build com a CSP de produção.
 - Builds: web com o orçamento do bundle (página pública ~77 KB gzip, abaixo de 100 KB) e api (`dist/server.cjs`, que arranca e responde em JSON).
@@ -436,7 +445,7 @@ Render não faz deploy. O `gh` não está instalado neste Mac, por isso o PR tem
 **Ficheiros desta sessão, por área.**
 - Stack: `docker-compose.yml`, `.dockerignore`, `docker/{api,web}.Dockerfile`,
   `docker/{web-nginx,web-security-headers,supabase-gateway}.conf`, `docker/db-init/00-papeis-e-schemas.sh`,
-  `scripts/docker-local.sh`, `scripts/docker-verificar.sh`, `scripts/docker/{gerar-chaves,semear-contas,verificar}.mjs`, `.gitignore` (`.docker/`).
+  `scripts/docker-local.sh`, `scripts/docker-verificar.sh`, `scripts/docker/{gerar-chaves,criar-administrador,verificar}.mjs`, `.gitignore` (`.docker/`).
 - Código: `apps/api/src/config/env{,.test}.ts` e `apps/api/src/database/database.service{,.test}.ts`
   (`DATABASE_SSL`), `apps/api/src/test/integration.ts`, `apps/web/content-security-policy.ts`,
   `apps/web/vite.config.ts`, `apps/web/src/test/security-headers.test.ts`, `apps/web/tsconfig{,.node}.json`,
@@ -447,11 +456,11 @@ Render não faz deploy. O `gh` não está instalado neste Mac, por isso o PR tem
 
 **Para arrancar o ambiente, num comando:**
 ```sh
-scripts/docker-local.sh        # http://127.0.0.1:8080, login com edu.editor@acme.test
+scripts/docker-local.sh        # http://127.0.0.1:8080
 ```
-As contas são as de `docs/chaves-de-demonstracao.md`. **As chaves TOTP daquele ficheiro não servem aqui**:
-o GoTrue é o verdadeiro e gera a sua própria, por isso os administradores configuram o MFA no primeiro
-login. Tudo em `docs/docker.md`.
+Da primeira vez pergunta o email e a palavra-passe do primeiro administrador (ADR-0031): não há dados de
+demonstração nem contas fictícias. No primeiro login a aplicação obriga a configurar o MFA, porque é um
+administrador (regra 1), e a chave é gerada pelo GoTrue. Tudo em `docs/docker.md`.
 
 **O que falta nesta tarefa:** só o job `images` correr no GitHub, o que depende de abrir o pull request.
 

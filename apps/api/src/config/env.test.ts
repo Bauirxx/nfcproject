@@ -126,6 +126,41 @@ describe('loadEnv', () => {
     });
   });
 
+  describe('variáveis vazias', () => {
+    it('trata `CHAVE=` como não definida, em vez de recusar o arranque', () => {
+      // O `docker compose` e os painéis de alojamento passam vazio o que não está preenchido.
+      const env = loadEnv({ RESEND_API_KEY: '', SUPABASE_STORAGE_SERVICE_ROLE_KEY: '', ALERT_EMAIL_TO: '', PUBLIC_APP_URL: '' });
+      expect(env.RESEND_API_KEY).toBeUndefined();
+      expect(env.SUPABASE_STORAGE_SERVICE_ROLE_KEY).toBeUndefined();
+      expect(env.ALERT_EMAIL_TO).toBeUndefined();
+      expect(env.PUBLIC_APP_URL).toBeUndefined();
+    });
+
+    it('e continua a recusar um valor curto a sério', () => {
+      expect(() => loadEnv({ RESEND_API_KEY: 'curta' })).toThrow(/RESEND_API_KEY/);
+    });
+  });
+
+  describe('SUPABASE_STORAGE_URL (ADR-0031)', () => {
+    it('por omissão não existe: o Storage é o do projeto do Auth', () => {
+      expect(loadEnv({}).SUPABASE_STORAGE_URL).toBeUndefined();
+    });
+
+    it('normaliza para a origem e aceita a chave do outro projeto', () => {
+      const env = loadEnv({
+        SUPABASE_STORAGE_URL: 'https://projeto.supabase.co/storage/v1/',
+        SUPABASE_STORAGE_SERVICE_ROLE_KEY: 'k'.repeat(40),
+      });
+      expect(env.SUPABASE_STORAGE_URL).toBe('https://projeto.supabase.co');
+    });
+
+    it('recusa o URL sem a chave desse projeto: a do Auth não serve lá', () => {
+      expect(() => loadEnv({ SUPABASE_STORAGE_URL: 'https://projeto.supabase.co' })).toThrow(
+        /SUPABASE_STORAGE_SERVICE_ROLE_KEY/,
+      );
+    });
+  });
+
   describe('PUBLIC_APP_URL', () => {
     it.each(['https://nfc.exemplo.test', 'http://localhost:5173', 'http://127.0.0.1:5173', 'http://[::1]:5173'])(
       'aceita %s (HTTPS, ou HTTP no próprio computador)',

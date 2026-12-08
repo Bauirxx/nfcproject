@@ -102,7 +102,29 @@ export class LocalObjectStore implements ObjectStore {
   }
 }
 
+/** O que o `SupabaseAdminService` expõe para o Storage. */
+export interface SupabaseStorage {
+  readonly storageConfigured: boolean;
+  putObject(bucket: string, path: string, bytes: Uint8Array, contentType: string): Promise<void>;
+  removeObjects(bucket: string, paths: string[]): Promise<void>;
+}
+
+/**
+ * Adapta o `SupabaseAdminService` à interface. O `configured` que conta para os uploads é o do **Storage**
+ * (`storageConfigured`), não o do Auth: com o `SUPABASE_STORAGE_URL` de outro projeto (ADR-0031), o
+ * Storage pode estar pronto enquanto o Auth é o GoTrue local, e o contrário também.
+ */
+export function supabaseObjectStore(admin: SupabaseStorage): ObjectStore {
+  return {
+    get configured(): boolean {
+      return admin.storageConfigured;
+    },
+    putObject: (bucket, path, bytes, contentType) => admin.putObject(bucket, path, bytes, contentType),
+    removeObjects: (bucket, paths) => admin.removeObjects(bucket, paths),
+  };
+}
+
 /** Provider do armazenamento: o Supabase Storage, ou o disco quando `UPLOADS_DRIVER=local` (ADR-0030). */
-export function objectStoreFactory(env: Env, supabase: ObjectStore): ObjectStore {
-  return env.UPLOADS_DRIVER === 'local' ? new LocalObjectStore(env) : supabase;
+export function objectStoreFactory(env: Env, supabase: SupabaseStorage): ObjectStore {
+  return env.UPLOADS_DRIVER === 'local' ? new LocalObjectStore(env) : supabaseObjectStore(supabase);
 }

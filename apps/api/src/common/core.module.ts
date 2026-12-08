@@ -4,7 +4,7 @@ import { DatabaseService } from '../database/database.service';
 import { SupabaseAdminService } from '../supabase/supabase-admin.service';
 import { EmailService } from '../email/email.service';
 import { ENV, type Env } from '../config/env';
-import { objectStoreFactory, OBJECT_STORE, type ObjectStore } from '../uploads/object-store';
+import { objectStoreFactory, OBJECT_STORE, type SupabaseStorage } from '../uploads/object-store';
 import { SupabaseAuthService } from '../supabase/supabase-auth.service';
 import { AlertService } from './alerts';
 import { CsrfService } from './csrf';
@@ -18,7 +18,7 @@ import { SessionService } from './session.service';
  */
 const objectStore = {
   provide: OBJECT_STORE,
-  useFactory: (env: Env, supabase: ObjectStore) => objectStoreFactory(env, supabase),
+  useFactory: (env: Env, supabase: SupabaseStorage) => objectStoreFactory(env, supabase),
   inject: [ENV, SupabaseAdminService],
 };
 

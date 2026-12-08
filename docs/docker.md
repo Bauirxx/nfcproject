@@ -12,13 +12,14 @@ Não precisa de nenhum segredo, não toca na produção e não instala nada no s
 scripts/docker-local.sh
 ```
 
-Da primeira vez compila as duas imagens (3 a 5 minutos). Depois:
+Da primeira vez compila as duas imagens (3 a 5 minutos) e **pergunta o email e a palavra-passe da primeira
+conta de administrador** — não há registo público (regra 1) e alguém tem de ser o primeiro. Só o email
+fica guardado (em `.docker/env`); a palavra-passe não é escrita em sítio nenhum. Para trocá-la:
+`scripts/docker-local.sh --repor-admin`.
 
 | Endereço | O que é |
 |---|---|
 | http://127.0.0.1:8080 | **o painel, com login** |
-| http://127.0.0.1:8080/c/Zk3vQ9xLr2TnB7wYc1HdMg | a página pública de um cartão ativo |
-| http://127.0.0.1:8080/c/Bl0ckedCardT0ken000001 | um cartão bloqueado: página neutra com 404 (regra 4) |
 | http://127.0.0.1:3000/api/health | o backend, sem passar pelo frontend |
 | http://127.0.0.1:54321/auth/v1 | o Supabase Auth local |
 | `postgresql://postgres@127.0.0.1:54322/postgres` | a base de dados (password em `.docker/env`) |
@@ -43,7 +44,7 @@ Logs: `docker compose --env-file .docker/env logs -f api`.
 scripts/docker-verificar.sh
 ```
 
-**86 verificações funcionais** contra o stack de pé, que é a única forma de provar coisas que exigem a
+**99 verificações funcionais** contra o stack de pé, que é a única forma de provar coisas que exigem a
 plataforma inteira (o `pnpm test` não tem servidor; os testes de integração têm PostgreSQL mas não têm
 Auth):
 
@@ -57,28 +58,42 @@ Auth):
 | Ciclo de vida do cartão | token de 128 bits em base64url; `chipUrl` montado no servidor; `active` → público, `lost` e `blocked` → a mesma página neutra com 404 |
 | Página pública e VCF | sem o contacto privado e sem campos internos; vCard 4.0 gerado pelo servidor |
 | Eventos públicos | a lista fechada recusa o resto; e sem token CSRF nem o visitante anónimo passa |
+| Arranque da plataforma | sem o segundo fator, o `platform_admin` não cria empresas; criar a empresa convida o administrador dela; o papel e a empresa do convite são escritos pelo servidor |
 | Uploads e email locais | um SVG disfarçado de PNG é recusado pelos magic bytes; a foto é publicada em WebP e serve-se sem sessão; um nome fora do padrão ou uma travessia dão 404; o email fica em ficheiro e o destinatário aparece mascarado |
 | Privilégios na base de dados | o `app_backend` não alcança o schema `auth`; não altera nem apaga `audit_logs`; sem contexto de empresa a RLS não devolve nada |
 
-Cria as suas próprias contas e recursos e apaga-os no fim, mesmo quando falha. Não toca nos dados de
-demonstração.
+**Cria o seu próprio mundo pela API** e apaga-o no fim, mesmo quando falha (ADR-0031): uma conta de
+plataforma com MFA, duas empresas criadas com `POST /api/companies`, e as contas de administrador que o
+backend convidou. Não depende de nada semeado — nem dos seus dados.
+
+Uma nota sobre a limpeza: **uma empresa com histórico não se apaga**, nem pelo superutilizador, porque o
+gatilho append-only do `audit_logs` recusa até o `on delete set null` da chave estrangeira (regra 11). A
+limpeza desliga o gatilho dentro de uma transação, apaga só os registos das empresas da verificação,
+apaga-as, volta a ligá-lo e **confirma que ficou ligado**. Ficam os registos de auditoria sem empresa: o
+histórico não se apaga por desporto.
 
 **Reinicia o backend antes de começar**, de propósito: os limites de tentativas são contadores em memória
 (regra 1: 5 logins por minuto por IP) e a verificação faz 5 logins. Sem o reinício, duas execuções no
 mesmo minuto davam vinte falhas sem relação aparente — era o 429 a propagar-se.
 
-## Contas
+## A base de dados começa vazia, de propósito
 
-As mesmas de [chaves-de-demonstracao.md](chaves-de-demonstracao.md) — o script semeia-as a partir de
-`apps/web/src/mocks/credentials.ts`, que é a única fonte que existe para elas. Tudo fictício, em domínios
-`.test`.
+**Não há dados de demonstração** (ADR-0031): nem empresas, nem perfis, nem cartões, nem contas fictícias.
+A plataforma arranca como arrancaria no primeiro dia de produção. O percurso é este:
 
-Comece por **`edu.editor@acme.test`** (`company_editor`): não tem MFA e entra só com a palavra-passe.
+1. **Entrar** com a conta de administrador que o script criou. No primeiro login a aplicação **obriga a
+   configurar o MFA**, porque é um administrador (regra 1): leia o QR Code com o Google Authenticator, o
+   Authy ou o 1Password. A chave é gerada pelo GoTrue, não está escrita em ficheiro nenhum.
+2. **Criar a empresa** em Empresas, indicando o email do administrador dela — que recebe um convite.
+3. **Ver o convite**, que em local não sai por email mas vai para o log:
+   ```sh
+   docker compose --env-file .docker/env logs auth | grep -i -m1 -A2 'confirmation\|invite'
+   ```
+4. **Criar perfis e cartões**, e gravar os chips com o endereço que o servidor devolve (nunca um montado à
+   mão: ver [gravacao-dos-chips.md](gravacao-dos-chips.md)).
 
-> **As chaves TOTP daquele ficheiro não servem aqui.** São da API simulada. Neste stack o GoTrue é o
-> verdadeiro e gera a sua própria chave, por isso os administradores (`platform_admin` e `company_admin`)
-> **configuram o MFA no primeiro login**, no ecrã que a aplicação mostra — que é justamente o fluxo da
-> regra 1 a ser exercitado a sério.
+As contas de [chaves-de-demonstracao.md](chaves-de-demonstracao.md) **só valem para a API simulada**
+(`pnpm dev`), onde não há backend nenhum. Aqui o Auth é o verdadeiro.
 
 ## O que funciona e o que não funciona
 
@@ -114,13 +129,32 @@ open .docker/emails            # os emails «enviados»
 open .docker/uploads           # as imagens publicadas
 ```
 
-### Com o Supabase e o Resend a sério
+### Correr com o Storage e o email verdadeiros (ADR-0031)
 
-Para exercitar o Storage verdadeiro ou enviar emails a valer, ponha as chaves em `.docker/env` e troque as
-variáveis do serviço `api`. Atenção ao que isso implica: apontar o `SUPABASE_URL` ao projeto a sério leva
-**também o Auth** para lá, e o stack deixa de ser local. Para esse caso vale mais o `apps/api/.env` com o
-`scripts/dev-local.sh`. A ida e volta ao Storage real está coberta pelo segundo bloco de
-`apps/api/src/uploads/uploads.integration.test.ts`.
+Para o sistema funcionar exatamente como foi desenhado — Supabase Storage para as imagens, Resend para o
+email — acrescente isto a `.docker/env` e refaça o backend:
+
+```sh
+# .docker/env
+UPLOADS_DRIVER=supabase
+SUPABASE_STORAGE_URL=https://<o-seu-projeto>.supabase.co
+SUPABASE_STORAGE_SERVICE_ROLE_KEY=<chave service_role desse projeto>
+EMAIL_TRANSPORT=resend
+RESEND_API_KEY=re_...
+EMAIL_FROM=NFC Business <contacto@o-seu-dominio>
+```
+
+```sh
+docker compose --env-file .docker/env up -d --force-recreate api
+```
+
+**O Auth e a base de dados continuam locais.** É para isso que existe o `SUPABASE_STORAGE_URL`: apontar o
+`SUPABASE_URL` ao projeto real levaria o Auth com ele e o stack deixava de ser local.
+
+Antes, no projeto Supabase: as migrações têm de estar aplicadas (os buckets `uploads-quarantine` e
+`public-images` nascem da 0003 — ver `supabase/aplicar-pendentes.sql`). E o domínio do `EMAIL_FROM`
+precisa de SPF, DKIM e DMARC configurados (regra 5); sem domínio próprio, o Resend só entrega ao endereço
+da conta.
 
 ## Trabalhar no frontend com hot reload
 

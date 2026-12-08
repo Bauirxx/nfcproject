@@ -9,13 +9,16 @@ Há **três modos**, e servem para coisas diferentes. Nenhum deles precisa de se
 | Página pública, VCF, QR Code | sim (simulados) | sim, a sério | sim, a sério |
 | Base de dados | nenhuma | PostgreSQL 17 local, com a RLS ligada | idem, num contentor |
 | Autenticação | MSW | nenhuma | **Supabase Auth (GoTrue) a sério** |
-| Uploads de imagens | simulados | 503 | 503 |
+| Uploads de imagens | simulados | 503 | **sim**, em disco (ou no Storage real) |
+| Envio por email | simulado | 503 | **sim**, em ficheiro (ou pelo Resend) |
+| Dados | semeados | nenhuns | **nenhuns**: começa vazio, como em produção |
 | Precisa de | nada | PostgreSQL 17 instalado | Docker |
 | Arranque | segundos | segundos | 3–5 min a primeira vez |
 
 **Qual usar:**
 
 - a trabalhar **no frontend** → API simulada (modo 1): é rápida, tem dados semeados e não precisa de nada;
+- a **usar o sistema a sério** com os seus próprios dados → Docker (modo 3);
 - a trabalhar **na página pública ou no VCF** → backend real (modo 2), que é leve e serve isso;
 - a trabalhar **no painel contra o backend**, a verificar permissões, isolamento entre empresas, MFA ou
   convites, ou **antes de um deploy** → Docker (modo 3), que é a plataforma inteira ([docker.md](docker.md)).
@@ -84,14 +87,17 @@ silêncio para o visitante. O `.env.example` já diz `127.0.0.1`.
 scripts/docker-local.sh           # http://127.0.0.1:8080
 ```
 
-Levanta PostgreSQL, **Supabase Auth (GoTrue) a sério**, o backend e o frontend com a CSP de produção, e
-semeia as contas de demonstração. É o único modo onde se entra no painel contra o backend real: login,
-MFA, convites, RBAC e isolamento entre empresas, tudo com a RLS a filtrar como em produção.
+Levanta PostgreSQL, **Supabase Auth (GoTrue) a sério**, o backend e o frontend com a CSP de produção. É o
+único modo onde se entra no painel contra o backend real: login, MFA, convites, RBAC e isolamento entre
+empresas, tudo com a RLS a filtrar como em produção.
 
-As imagens (`docker/api.Dockerfile` e `docker/web.Dockerfile`) são também o artefacto de deploy.
+**Não semeia dados** (ADR-0031): da primeira vez pergunta o email e a palavra-passe do primeiro
+administrador, e o resto cria-se na aplicação — a empresa, os convites, os perfis e os cartões. É a
+plataforma como ela é no primeiro dia.
 
-Tudo em [docker.md](docker.md), incluindo o que continua a precisar do Supabase a sério (uploads) e de
-uma chave do Resend (email).
+Os uploads e o email funcionam com os substitutos locais (ADR-0030), ou com o Supabase Storage e o Resend
+verdadeiros se as chaves estiverem em `.docker/env`. As imagens (`docker/api.Dockerfile` e
+`docker/web.Dockerfile`) são também o artefacto de deploy. Tudo em [docker.md](docker.md).
 
 ## 4. Testes
 

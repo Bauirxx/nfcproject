@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
 # Stack local completo em Docker (ADR-0029): PostgreSQL, Supabase Auth, o backend e o frontend.
 #
-#   scripts/docker-local.sh              # levanta tudo e semeia os dados de demonstração
-#   scripts/docker-local.sh --recriar    # apaga o volume da base de dados e começa do zero
-#   scripts/docker-local.sh --parar      # pára os contentores (os dados ficam)
-#   scripts/docker-local.sh --sem-build  # não reconstrói as imagens (arranque mais rápido)
-#   scripts/docker-local.sh --estado     # mostra o estado dos contentores
+#   scripts/docker-local.sh                # levanta tudo
+#   scripts/docker-local.sh --recriar      # apaga o volume da base de dados e começa do zero
+#   scripts/docker-local.sh --parar        # pára os contentores (os dados ficam)
+#   scripts/docker-local.sh --sem-build    # não reconstrói as imagens (arranque mais rápido)
+#   scripts/docker-local.sh --estado       # mostra o estado dos contentores
+#   scripts/docker-local.sh --repor-admin  # outra palavra-passe para a conta de administrador
 #
 # AO CONTRÁRIO do `scripts/dev-local.sh`, aqui **o login funciona**: o Supabase Auth é o verdadeiro
 # (GoTrue), no contentor `auth`. Dá para entrar no painel, convidar membros, configurar o MFA e usar
 # tudo o que depende de uma sessão, contra o backend real e com a RLS ligada.
 #
-# O que continua a precisar do Supabase a sério: o **Storage** (os uploads de imagens respondem 503
-# `uploads_unavailable`) e o **email** do envio de contacto, que precisa de uma chave do Resend.
-# Ver `docs/docker.md`.
+# **Não semeia dados de demonstração** (ADR-0031). A base de dados fica como ficaria no primeiro dia de
+# produção: vazia. A única coisa que se cria é a primeira conta de `platform_admin`, porque não há registo
+# público (regra 1) e alguém tem de ser o primeiro; daí em diante tudo se faz na aplicação — criar a
+# empresa, convidar os administradores, e esses convidam os seus editores.
+#
+# Os uploads e o email usam os substitutos locais do ADR-0030, ou o Supabase Storage e o Resend
+# verdadeiros se as chaves estiverem em `.docker/env`. Ver `docs/docker.md`.
 #
 # Nenhum segredo entra no repositório: as passwords e as chaves JWT são geradas por máquina em
 # `.docker/env`, que está no .gitignore (CLAUDE.md, regra 9).
@@ -33,13 +38,15 @@ vermelho() { printf '\033[31m%s\033[0m' "$1"; }
 
 BUILD=1
 ACAO=arrancar
+REPOR_ADMIN=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --recriar) ACAO=recriar; shift ;;
     --parar) ACAO=parar; shift ;;
     --estado) ACAO=estado; shift ;;
     --sem-build) BUILD=0; shift ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    --repor-admin) REPOR_ADMIN=1; shift ;;
+    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
     *) echo "Opção desconhecida: $1" >&2; exit 2 ;;
   esac
 done
@@ -75,6 +82,12 @@ case "$ACAO" in
     # já não existem só confundem quem vier depois.
     rm -rf .docker/uploads .docker/emails
     echo 'Imagens e emails locais apagados.'
+    # A conta de administrador vive no `auth.users` do mesmo volume: foi apagada com ele, por isso o
+    # email guardado deixaria de corresponder a conta nenhuma e o arranque voltaria a pedi-lo.
+    if [ -f "$FICHEIRO_ENV" ] && grep -q '^ADMIN_EMAIL=' "$FICHEIRO_ENV"; then
+      grep -v '^ADMIN_EMAIL=' "$FICHEIRO_ENV" > "$FICHEIRO_ENV.novo" && mv "$FICHEIRO_ENV.novo" "$FICHEIRO_ENV"
+      chmod 600 "$FICHEIRO_ENV"
+    fi
     ;;
 esac
 
@@ -107,63 +120,56 @@ for tentativa in $(seq 1 60); do
 done
 
 echo
-echo '4. Empresas, perfis e cartões'
-# Os identificadores e os tokens são os mesmos da API simulada (`apps/web/src/mocks/`), para os
-# endereços de `docs/chaves-de-demonstracao.md` funcionarem nos dois modos.
-psql_db <<'SQL'
-insert into app.companies (id, name, contact_email) values
-  ('co_acme', 'Acme Moçambique', 'geral@acme.test'),
-  ('co_beta', 'Beta Logística',  'geral@beta.test')
-on conflict (id) do update set name = excluded.name;
-
-insert into app.profiles (id, company_id, slug, display_name, title, company_name, bio, visibility, contacts, social_links)
-values (
-  'p_paula', 'co_acme', 'paula-machava', 'Paula Machava', 'Gestora de Conta', 'Acme Moçambique',
-  'Perfil de demonstração do stack local em Docker. Nenhum destes dados é real.',
-  '{"title":true,"company":true,"bio":true,"photo":true}'::jsonb,
-  '[{"id":"ct_1","type":"phone","value":"+258841234567","isPublic":true},
-    {"id":"ct_2","type":"email","value":"paula@acme.test","isPublic":true},
-    {"id":"ct_3","type":"email","value":"privado@acme.test","isPublic":false}]'::jsonb,
-  '[{"id":"sl_1","platform":"linkedin","url":"https://www.linkedin.com/in/exemplo","isPublic":true}]'::jsonb
-) on conflict (id) do update set display_name = excluded.display_name, contacts = excluded.contacts;
-
-insert into app.cards (id, company_id, label, token, status, profile_id) values
-  ('c_paula', 'co_acme', 'Cartão da Paula', 'Zk3vQ9xLr2TnB7wYc1HdMg', 'active', 'p_paula')
-on conflict (id) do update set token = excluded.token, status = 'active', profile_id = 'p_paula';
-
--- Cartão bloqueado: tem de devolver a mesma página neutra com 404 (regra 4).
-insert into app.cards (id, company_id, label, token, status) values
-  ('c_bloq', 'co_acme', 'Cartão bloqueado', 'Bl0ckedCardT0ken000001', 'blocked')
-on conflict (id) do update set status = 'blocked';
-SQL
-echo "  $(verde 'OK')   duas empresas, um perfil e dois cartões"
+echo '4. Primeira conta de administrador da plataforma'
+# Não há registo público (regra 1): alguém tem de ser o primeiro. É um `platform_admin` a sério, criado
+# pela rota de administração do Supabase Auth, com o papel no `app_metadata`. Nada mais é semeado.
+#
+# Só o email fica em `.docker/env`. A palavra-passe é lida aqui, usada para criar a conta e não é escrita
+# em sítio nenhum — quem a perder usa a recuperação da aplicação, ou corre `--repor-admin`.
+ADMIN_EMAIL="$(grep '^ADMIN_EMAIL=' "$FICHEIRO_ENV" 2>/dev/null | cut -d= -f2- || true)"
+if [ -z "$ADMIN_EMAIL" ] || [ "$REPOR_ADMIN" -eq 1 ]; then
+  # Três formas, por esta ordem: as variáveis de ambiente (para correr sem terminal), o que se escreve
+  # aqui, ou uma mensagem a explicar. A palavra-passe nunca é escrita em ficheiro.
+  NOVO_EMAIL="${ADMIN_EMAIL_NOVO:-}"
+  NOVA_PASSWORD="${ADMIN_PASSWORD:-}"
+  if [ -z "$NOVO_EMAIL" ] || [ -z "$NOVA_PASSWORD" ]; then
+    if [ -t 0 ]; then
+      [ -n "$ADMIN_EMAIL" ] && printf '  Conta atual: %s\n' "$ADMIN_EMAIL"
+      printf '  Email do administrador: '
+      read -r NOVO_EMAIL
+      printf '  Palavra-passe (mínimo 12 caracteres; não aparece): '
+      read -rs NOVA_PASSWORD
+      echo
+    else
+      echo "  $(vermelho 'Falta a conta de administrador') e não há terminal para a pedir."
+      echo '  Corra outra vez num terminal, ou com as variáveis:'
+      echo "    ADMIN_EMAIL_NOVO=o-seu@email ADMIN_PASSWORD='...' scripts/docker-local.sh"
+    fi
+  fi
+  if [ -n "$NOVO_EMAIL" ] && [ -n "$NOVA_PASSWORD" ]; then
+    ADMIN_EMAIL="$NOVO_EMAIL"
+    GOTRUE_URL="http://127.0.0.1:$PORTA_AUTH/auth/v1" \
+      node scripts/docker/criar-administrador.mjs "$ADMIN_EMAIL" "$NOVA_PASSWORD" --repor-password | sed 's/^/  /'
+    unset NOVA_PASSWORD
+    if [ -f "$FICHEIRO_ENV" ]; then
+      grep -v '^ADMIN_EMAIL=' "$FICHEIRO_ENV" > "$FICHEIRO_ENV.novo" || true
+      printf 'ADMIN_EMAIL=%s\n' "$ADMIN_EMAIL" >> "$FICHEIRO_ENV.novo"
+      mv "$FICHEIRO_ENV.novo" "$FICHEIRO_ENV"
+      chmod 600 "$FICHEIRO_ENV"
+    fi
+  fi
+else
+  echo "  $(verde 'OK')   $ADMIN_EMAIL (já existe; --repor-admin para trocar a palavra-passe)"
+fi
 
 echo
-echo '5. Contas no Supabase Auth local'
-GOTRUE_URL="http://127.0.0.1:$PORTA_AUTH/auth/v1" node scripts/docker/semear-contas.mjs
-
-echo
-echo '6. Espelho `app.users` (migração 0006)'
+echo '5. Espelho `app.users` (migração 0006)'
 psql_db -f /migrations/0006_espelho_de_users.sql >/dev/null
-# A 0006 não mexe no `name` (é do convite e do perfil); aqui preenche-se para a lista de Membros.
-psql_db <<'SQL'
-update app.users u set name = v.nome from (values
-  ('admin@nfcbusiness.test', 'Marta Nhaca'),
-  ('ana.admin@acme.test',    'Ana Macuácua'),
-  ('edu.editor@acme.test',   'Eduardo Sitoe'),
-  ('paula.owner@acme.test',  'Paula Machava'),
-  ('novo.admin@beta.test',   'Nelson Tembe')
-) as v(email, nome) where u.email = v.email and u.name is distinct from v.nome;
-
--- O perfil da Paula passa a ser dela, para o `profile_owner` ter o que editar.
-update app.profiles p set owner_user_id = u.id
-  from app.users u where u.email = 'paula.owner@acme.test' and p.id = 'p_paula';
-SQL
 ESPELHADAS="$(psql_db -tAc 'select count(*) from app.users' | tr -d '[:space:]')"
-echo "  $(verde 'OK')   $ESPELHADAS contas espelhadas em app.users"
+echo "  $(verde 'OK')   $ESPELHADAS conta(s) em app.users"
 
 echo
-echo '7. Verificação'
+echo '6. Verificação'
 verificar() {
   local nome="$1" esperado="$2" obtido="$3"
   if [ "$obtido" = "$esperado" ]; then
@@ -179,12 +185,14 @@ verificar 'o frontend responde na 8080' '200' \
   "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORTA_WEB/")"
 verificar 'a CSP de produção vem no frontend' 'sim' \
   "$(curl -sI "http://127.0.0.1:$PORTA_WEB/" | grep -qi "content-security-policy: default-src 'self'" && echo sim || echo nao)"
-verificar 'o cartão ativo é servido pelo backend' '200' \
-  "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORTA_WEB/api/public/cards/Zk3vQ9xLr2TnB7wYc1HdMg")"
-verificar 'o cartão bloqueado dá 404 (regra 4)' '404' \
-  "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORTA_WEB/api/public/cards/Bl0ckedCardT0ken000001")"
-verificar 'o contacto privado não sai na página pública' 'nao' \
-  "$(curl -s "http://127.0.0.1:$PORTA_WEB/api/public/cards/Zk3vQ9xLr2TnB7wYc1HdMg" | grep -q 'privado@acme.test' && echo sim || echo nao)"
+# Sem dados semeados (ADR-0031), o que se verifica aqui é a página neutra. O cartão ativo, o bloqueado e
+# o contacto privado são verificados pelo `scripts/docker-verificar.sh`, que cria os seus próprios.
+verificar 'um token desconhecido dá a mesma página neutra com 404 (regra 4)' '404' \
+  "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORTA_WEB/api/public/cards/TokenQueNaoExiste0001")"
+verificar 'e não revela nada no corpo' 'nao' \
+  "$(curl -s "http://127.0.0.1:$PORTA_WEB/api/public/cards/TokenQueNaoExiste0001" | grep -qiE 'sql|postgres|stack' && echo sim || echo nao)"
+verificar 'a base de dados não tem cartões semeados' '0' \
+  "$(psql_db -tAc 'select count(*) from app.cards' | tr -d '[:space:]')"
 verificar 'o painel exige sessão' '401' \
   "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORTA_WEB/api/profiles")"
 verificar 'a configuração do nginx do frontend é válida' 'ok' \
@@ -202,20 +210,19 @@ cat <<FIM
 
 $([ "$FALHAS" -eq 0 ] && verde 'Tudo de pé.' || vermelho "$FALHAS verificação(ões) falharam.")
 
-  Painel (login a funcionar):   http://127.0.0.1:$PORTA_WEB
-  Página pública de um cartão:  http://127.0.0.1:$PORTA_WEB/c/Zk3vQ9xLr2TnB7wYc1HdMg
-  Cartão bloqueado (404 neutro): http://127.0.0.1:$PORTA_WEB/c/Bl0ckedCardT0ken000001
-  Backend direto:               http://127.0.0.1:$PORTA_API/api/health
-  Supabase Auth local:          http://127.0.0.1:$PORTA_AUTH/auth/v1
+  Painel:              http://127.0.0.1:$PORTA_WEB
+  Backend direto:      http://127.0.0.1:$PORTA_API/api/health
+  Supabase Auth local: http://127.0.0.1:$PORTA_AUTH/auth/v1
 
-  Contas: as de 'docs/chaves-de-demonstracao.md'. Comece por
-    edu.editor@acme.test  (company_editor, sem MFA)
-  Os administradores configuram o MFA no primeiro login: aqui o GoTrue é o verdadeiro e gera a sua
-  própria chave TOTP, por isso as chaves daquele ficheiro (que são da API simulada) não servem.
+  Entre com: ${ADMIN_EMAIL:-(ainda sem conta de administrador)}
 
-  Logs:     docker compose --env-file $FICHEIRO_ENV logs -f api
-  Parar:    scripts/docker-local.sh --parar
-  Do zero:  scripts/docker-local.sh --recriar
+  No primeiro login a aplicação **obriga a configurar o MFA**, porque é um administrador (regra 1):
+  leia o QR Code com o Google Authenticator, o Authy ou o 1Password. A chave é gerada pelo GoTrue.
+
+  A base de dados está vazia, de propósito. A partir daqui é tudo na aplicação, como em produção:
+    1. criar a empresa em Empresas;
+    2. convidar o administrador dela em Membros (o link do convite sai no log: $(printf '%s' 'docker compose --env-file .docker/env logs auth | grep -i confirmation'));
+    3. criar perfis e cartões, e gravar os chips com o endereço que o servidor devolve.
 
 FIM
 

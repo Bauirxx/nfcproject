@@ -65,7 +65,7 @@ describe('LocalImagesController', () => {
   });
 
   it('dá 404 a tudo quando o armazenamento é o Supabase Storage', async () => {
-    const supabase = { configured: true, putObject: vi.fn(), removeObjects: vi.fn() } satisfies ObjectStore;
+    const supabase: ObjectStore = { configured: true, putObject: vi.fn(), removeObjects: vi.fn() };
     const { res } = resposta();
     await expect(new LocalImagesController(supabase).image('profile_photo', `${UUID}.webp`, res)).rejects.toBeInstanceOf(
       NotFoundException,

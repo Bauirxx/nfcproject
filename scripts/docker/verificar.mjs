@@ -14,11 +14,15 @@
 //   - os **uploads de imagens** e o **envio por email** com os substitutos locais do ADR-0030: a foto
 //     percorre pedido, bytes, re-codificação e publicação, e o email fica em `.docker/emails`.
 //
-// É re-executável: cria as suas próprias contas e recursos e apaga-os no fim, mesmo quando falha.
-// Não toca nos dados de demonstração nem precisa de segredos — as chaves vêm de `.docker/env`.
+// **Não depende de dados semeados** (ADR-0031): a plataforma começa vazia, como em produção. A
+// verificação cria a sua própria conta de plataforma, cria duas empresas **pela API**, põe uma palavra-passe
+// nos administradores que o backend convidou, e só então começa a verificar. Tudo o que cria é apagado no
+// fim (as contas aqui; as empresas pelo `docker-verificar.sh`, porque a API não tem DELETE de empresas —
+// de propósito: o histórico não se reescreve).
+//
+// Não precisa de segredos: as chaves vêm de `.docker/env`, e as palavras-passe são geradas por execução.
 import { readdirSync, readFileSync } from 'node:fs';
 import { crc32, deflateSync } from 'node:zlib';
-import { MOCK_TOKENS } from '../../apps/web/src/mocks/credentials.ts';
 import { generateTotp } from '../../apps/web/src/mocks/totp.ts';
 
 const BASE = process.env.BASE_URL ?? 'http://127.0.0.1:8080';
@@ -210,16 +214,112 @@ async function criarConta(email, password, role, empresa, nome) {
   return id;
 }
 
+/** Procura uma conta pelo email (as que o backend criou ao convidar o administrador de uma empresa). */
+async function contaPorEmail(email) {
+  const resposta = await fetch(`${GOTRUE}/admin/users?filter=${encodeURIComponent(email)}`, { headers: adminGoTrue });
+  if (!resposta.ok) throw new Error(`procurar ${email}: ${resposta.status}`);
+  const { users = [] } = await resposta.json();
+  return users.find((u) => u.email?.toLowerCase() === email.toLowerCase()) ?? null;
+}
+
+/**
+ * Põe uma palavra-passe numa conta convidada pelo backend — é o que a aceitação do convite faz
+ * (`POST /api/auth/invite/accept`), sem precisar de ir buscar o token ao log do GoTrue.
+ */
+async function definirPassword(email, password) {
+  const conta = await contaPorEmail(email);
+  if (!conta) throw new Error(`o convite não criou a conta ${email}`);
+  const resposta = await fetch(`${GOTRUE}/admin/users/${conta.id}`, {
+    method: 'PUT',
+    headers: adminGoTrue,
+    body: JSON.stringify({ password, email_confirm: true }),
+  });
+  if (!resposta.ok) throw new Error(`definir a password de ${email}: ${resposta.status}`);
+  criadas.push(conta.id);
+  return conta.id;
+}
+
 async function limpar() {
   for (const id of criadas) {
     await fetch(`${GOTRUE}/admin/users/${id}`, { method: 'DELETE', headers: adminGoTrue }).catch(() => {});
   }
 }
 
+/** Marca uma empresa como criada pela verificação, para o `docker-verificar.sh` a apagar no fim. */
+const PREFIXO_EMPRESA = 'Verificacao';
+const marca = { primaryColor: '#1e40af', accentColor: '#0ea5e9' };
+
 // Palavras-passe desta execução, aleatórias: não há nada fixo com aspeto de credencial neste ficheiro.
 const PASSWORD = `Verificacao#${SUFIXO}${Math.random().toString(36).slice(2, 6)}`;
 
+// Emails desta execução. Nada fixo: dois sufixos iguais nunca se cruzam.
+const EMAIL_PLATAFORMA = `verificacao.plataforma.${SUFIXO}@exemplo.test`;
+const EMAIL_EDITOR = `verificacao.editor.${SUFIXO}@exemplo.test`;
+const EMAIL_ADMIN_A = `verificacao.admin.a.${SUFIXO}@exemplo.test`;
+const EMAIL_ADMIN_B = `verificacao.admin.b.${SUFIXO}@exemplo.test`;
+
 try {
+  // ------------------------------------------------------------------------------------------------
+  secao('0. Preparar: a plataforma começa vazia, como em produção (ADR-0031)');
+
+  // A primeira conta é um `platform_admin`, criado pela rota de administração do Auth — é o que o
+  // `docker-local.sh` faz, porque não há registo público (regra 1). Daí em diante é tudo pela API.
+  await criarConta(EMAIL_PLATAFORMA, PASSWORD, 'platform_admin', null, 'Plataforma de verificação');
+  const plataforma = new Cliente('plataforma');
+  const entradaPlataforma = await plataforma.entrar(EMAIL_PLATAFORMA, PASSWORD);
+  igual(entradaPlataforma.dados?.status, 'authenticated', 'o platform_admin entra');
+  igual(entradaPlataforma.dados?.user?.mfaRequired, true, 'e o MFA é obrigatório no papel dele (regra 1)');
+
+  const semSegundoFator = await plataforma.pedir('/api/companies', {
+    metodo: 'POST',
+    corpo: { name: `${PREFIXO_EMPRESA} X ${SUFIXO}`, contactEmail: EMAIL_PLATAFORMA, adminEmail: EMAIL_ADMIN_A, brand: marca },
+  });
+  certo(semSegundoFator.status === 401 || semSegundoFator.status === 403, 'e sem o segundo fator não cria empresas');
+
+  const inscricaoPlataforma = await plataforma.pedir('/api/auth/mfa/setup', { metodo: 'POST' });
+  const segredoPlataforma = inscricaoPlataforma.dados?.secret;
+  certo(typeof segredoPlataforma === 'string', 'a inscrição no MFA devolve a chave');
+  const confirmaPlataforma = await plataforma.pedir('/api/auth/mfa/confirm', {
+    metodo: 'POST',
+    corpo: { code: await generateTotp(segredoPlataforma) },
+  });
+  certo(confirmaPlataforma.status < 300, 'e o código certo ativa-o');
+  await plataforma.sessao();
+
+  const criarEmpresa = (letra, emailAdmin) =>
+    plataforma.pedir('/api/companies', {
+      metodo: 'POST',
+      corpo: {
+        name: `${PREFIXO_EMPRESA} ${letra} ${SUFIXO}`,
+        contactEmail: `geral.${letra.toLowerCase()}.${SUFIXO}@exemplo.test`,
+        adminEmail: emailAdmin,
+        brand: marca,
+      },
+    });
+
+  const respostaA = await criarEmpresa('A', EMAIL_ADMIN_A);
+  igual(respostaA.status, 201, 'com MFA, o platform_admin cria a primeira empresa');
+  const empresaA = respostaA.dados?.id;
+  certo(typeof empresaA === 'string' && empresaA.length > 0, 'e o id da empresa é gerado pelo servidor');
+
+  const respostaB = await criarEmpresa('B', EMAIL_ADMIN_B);
+  igual(respostaB.status, 201, 'e uma segunda, para se poder provar o isolamento');
+  const empresaB = respostaB.dados?.id;
+
+  if (!empresaA || !empresaB) throw new Error('as empresas não foram criadas: nada do que vem a seguir provaria algo');
+
+  // Criar a empresa convida o administrador dela (regra 1, `members.invite`). A conta existe já no Auth,
+  // com o papel e a empresa no `app_metadata`; aceitar o convite é escolher a palavra-passe.
+  await definirPassword(EMAIL_ADMIN_B, PASSWORD);
+  const contaAdminA = await contaPorEmail(EMAIL_ADMIN_A);
+  certo(contaAdminA !== null, 'criar a empresa convidou o administrador dela (sem registo público)');
+  igual(contaAdminA?.app_metadata?.role, 'company_admin', 'com o papel company_admin escrito pelo servidor');
+  igual(contaAdminA?.app_metadata?.company_id, empresaA, 'e a empresa certa');
+  if (contaAdminA) criadas.push(contaAdminA.id);
+
+  // O editor da empresa A: é o papel que não gere membros, usado nas secções 2, 3, 6, 7 e 8.
+  await criarConta(EMAIL_EDITOR, PASSWORD, 'company_editor', empresaA, 'Editor de verificação');
+
   // ------------------------------------------------------------------------------------------------
   secao('1. Sessão, CSRF e credenciais (regras 1 e 7)');
 
@@ -232,7 +332,7 @@ try {
   await semToken.sessao();
   const semCsrf = await semToken.pedir('/api/auth/login', {
     metodo: 'POST',
-    corpo: { email: 'edu.editor@acme.test', password: PASSWORD },
+    corpo: { email: EMAIL_EDITOR, password: PASSWORD },
     csrf: false,
   });
   igual(semCsrf.status, 403, 'um POST sem X-CSRF-Token é recusado com 403');
@@ -241,14 +341,14 @@ try {
   await outraOrigem.sessao();
   const origemMa = await outraOrigem.pedir('/api/auth/login', {
     metodo: 'POST',
-    corpo: { email: 'edu.editor@acme.test', password: PASSWORD },
+    corpo: { email: EMAIL_EDITOR, password: PASSWORD },
     origem: 'https://atacante.exemplo.test',
   });
   igual(origemMa.status, 403, 'um POST de outra origem é recusado com 403');
   igual(origemMa.dados?.error?.code, 'origin_invalid', 'e o motivo é origin_invalid');
 
   const credenciaisMas = new Cliente('credenciais más');
-  const errada = await credenciaisMas.entrar('edu.editor@acme.test', 'EstaNaoEAPasswordCerta#1');
+  const errada = await credenciaisMas.entrar(EMAIL_EDITOR, 'EstaNaoEAPasswordCerta#1');
   igual(errada.status, 401, 'uma palavra-passe errada dá 401');
   igual(errada.dados?.error?.code, 'invalid_credentials', 'com a mensagem genérica, sem dizer o que falhou');
 
@@ -256,10 +356,10 @@ try {
   secao('2. Login a sério e os cookies da regra 1');
 
   const editor = new Cliente('editor');
-  const entrada = await editor.entrar('edu.editor@acme.test', 'Editor#2026okay');
+  const entrada = await editor.entrar(EMAIL_EDITOR, PASSWORD);
   igual(entrada.dados?.status, 'authenticated', 'o company_editor entra');
   igual(entrada.dados?.user?.role, 'company_editor', 'com o papel que vem do app_metadata');
-  igual(entrada.dados?.user?.companyId, 'co_acme', 'e a empresa da sessão, não do cliente');
+  igual(entrada.dados?.user?.companyId, empresaA, 'e a empresa da sessão, não do cliente');
 
   const acesso = editor.atributos.get('nfc_access') ?? '';
   const refresh = editor.atributos.get('nfc_refresh') ?? '';
@@ -285,11 +385,10 @@ try {
   // ------------------------------------------------------------------------------------------------
   secao('4. MFA TOTP de ponta a ponta, contra o Supabase Auth real (regra 1)');
 
-  const emailAdmin = `verificacao.admin.${SUFIXO}@acme.test`;
-  await criarConta(emailAdmin, PASSWORD, 'company_admin', 'co_acme', 'Admin de verificação');
-
+  // É o administrador da empresa B, o que o backend convidou ao criar a empresa. Serve duas coisas de
+  // uma vez: o fluxo do MFA e a criação dos recursos da outra empresa para a secção 5.
   const admin = new Cliente('admin');
-  const entradaAdmin = await admin.entrar(emailAdmin, PASSWORD);
+  const entradaAdmin = await admin.entrar(EMAIL_ADMIN_B, PASSWORD);
   igual(entradaAdmin.dados?.status, 'authenticated', 'o company_admin entra');
   igual(entradaAdmin.dados?.user?.mfaRequired, true, 'e o MFA é obrigatório para o papel dele');
   igual(entradaAdmin.dados?.user?.mfaEnabled, false, 'ainda sem o segundo fator configurado');
@@ -315,7 +414,7 @@ try {
 
   // Segundo login: agora tem de haver um segundo passo.
   const regresso = new Cliente('admin de novo');
-  const primeiroPasso = await regresso.entrar(emailAdmin, PASSWORD);
+  const primeiroPasso = await regresso.entrar(EMAIL_ADMIN_B, PASSWORD);
   igual(primeiroPasso.dados?.status, 'mfa_required', 'num login seguinte, a password já não basta');
   const bloqueado = await regresso.pedir('/api/members');
   igual(bloqueado.status, 401, 'e uma sessão a meio não chega ao painel');
@@ -330,49 +429,60 @@ try {
   // ------------------------------------------------------------------------------------------------
   secao('5. Isolamento entre empresas pela API (regra 2)');
 
-  // `company_editor` de propósito: o `company_admin` exige MFA, e uma sessão a meio não cria nada —
-  // os ids ficariam `undefined` e os 404 abaixo passariam por não existirem, não por serem de outra
-  // empresa. Daí as duas afirmações a seguir, que travam a verificação se os recursos não nascerem.
-  const emailBeta = `verificacao.beta.${SUFIXO}@beta.test`;
-  await criarConta(emailBeta, PASSWORD, 'company_editor', 'co_beta', 'Editor da Beta');
-  const beta = new Cliente('beta');
-  const entradaBeta = await beta.entrar(emailBeta, PASSWORD);
-  igual(entradaBeta.dados?.status, 'authenticated', 'o editor da Beta entra (sem MFA no papel dele)');
-
-  const perfilBeta = await beta.pedir('/api/profiles', {
+  // Os recursos da empresa B são criados pelo administrador dela, com a sessão completa da secção 4 —
+  // e não por uma conta à parte, para não gastar uma das 5 tentativas de login por minuto (regra 1).
+  const perfilB = await regresso.pedir('/api/profiles', {
     metodo: 'POST',
-    corpo: { displayName: `Perfil Beta ${SUFIXO}` },
+    corpo: { displayName: `Perfil B ${SUFIXO}` },
   });
-  igual(perfilBeta.status, 201, 'e cria um perfil na sua empresa');
-  const idPerfilBeta = perfilBeta.dados?.id;
+  igual(perfilB.status, 201, 'o administrador da empresa B cria um perfil na sua empresa');
+  const idPerfilB = perfilB.dados?.id;
 
-  const cartaoBeta = await beta.pedir('/api/cards', {
-    metodo: 'POST',
-    corpo: { label: `Cartão Beta ${SUFIXO}` },
-  });
-  igual(cartaoBeta.status, 201, 'e um cartão');
-  const idCartaoBeta = cartaoBeta.dados?.id;
+  const cartaoB = await regresso.pedir('/api/cards', { metodo: 'POST', corpo: { label: `Cartão B ${SUFIXO}` } });
+  igual(cartaoB.status, 201, 'e um cartão');
+  const idCartaoB = cartaoB.dados?.id;
 
-  // Sem isto, tudo o que vem a seguir mediria outra coisa.
-  if (!idPerfilBeta || !idCartaoBeta) throw new Error('os recursos da Beta não foram criados: os 404 abaixo não provariam nada');
+  // Sem isto, tudo o que vem a seguir mediria outra coisa: um 404 de um id que não existe não prova
+  // isolamento nenhum. Foi um defeito real desta verificação, quando a conta ficava a meio do MFA.
+  if (!idPerfilB || !idCartaoB) throw new Error('os recursos da empresa B não foram criados: os 404 abaixo não provariam nada');
 
-  igual((await editor.pedir(`/api/profiles/${idPerfilBeta}`)).status, 404, 'a Acme a ler o perfil da Beta recebe 404, não 403');
-  igual((await editor.pedir(`/api/cards/${idCartaoBeta}`)).status, 404, 'a Acme a ler o cartão da Beta recebe 404');
+  igual((await editor.pedir(`/api/profiles/${idPerfilB}`)).status, 404, 'a empresa A a ler o perfil da B recebe 404, não 403');
+  igual((await editor.pedir(`/api/cards/${idCartaoB}`)).status, 404, 'a empresa A a ler o cartão da B recebe 404');
   igual(
-    (await editor.pedir(`/api/cards/${idCartaoBeta}`, { metodo: 'PATCH', corpo: { label: 'Tomado' } })).status,
+    (await editor.pedir(`/api/cards/${idCartaoB}`, { metodo: 'PATCH', corpo: { label: 'Tomado' } })).status,
     404,
     'e a tentar alterá-lo também: nem confirma que existe',
   );
-  igual((await editor.pedir(`/api/cards/${idCartaoBeta}/block`, { metodo: 'POST' })).status, 404, 'nem a bloqueá-lo');
+  igual((await editor.pedir(`/api/cards/${idCartaoB}/block`, { metodo: 'POST' })).status, 404, 'nem a bloqueá-lo');
 
-  const listaAcme = await editor.pedir('/api/cards');
-  const tokensAcme = (listaAcme.dados?.items ?? []).map((c) => c.id);
-  certo(!tokensAcme.includes(idCartaoBeta), 'e a lista da Acme não inclui o cartão da Beta');
+  const listaA = await editor.pedir('/api/cards');
+  const idsA = (listaA.dados?.items ?? []).map((c) => c.id);
+  certo(!idsA.includes(idCartaoB), 'e a lista da empresa A não inclui o cartão da B');
 
   // ------------------------------------------------------------------------------------------------
   secao('6. Ciclo de vida do cartão e a página pública (regra 4)');
 
-  const novo = await editor.pedir('/api/cards', { metodo: 'POST', corpo: { label: `Cartão ${SUFIXO}`, profileId: 'p_paula' } });
+  // O perfil da empresa A, criado agora: um contacto público e um privado, para se ver o que sai e o
+  // que não sai na página pública (regra 4). O endereço privado é único desta execução.
+  const EMAIL_PRIVADO = `privado.${SUFIXO}@exemplo.test`;
+  const perfilA = await editor.pedir('/api/profiles', { metodo: 'POST', corpo: { displayName: `Perfil A ${SUFIXO}` } });
+  igual(perfilA.status, 201, 'o editor cria um perfil na sua empresa');
+  const idPerfilA = perfilA.dados?.id;
+  if (!idPerfilA) throw new Error('o perfil da empresa A não foi criado');
+
+  const comContactos = await editor.pedir(`/api/profiles/${idPerfilA}`, {
+    metodo: 'PATCH',
+    corpo: {
+      title: 'Gestora de Conta',
+      contacts: [
+        { id: 'ct_pub', type: 'email', value: `publico.${SUFIXO}@exemplo.test`, isPublic: true },
+        { id: 'ct_priv', type: 'email', value: EMAIL_PRIVADO, isPublic: false },
+      ],
+    },
+  });
+  igual(comContactos.status, 200, 'com um contacto público e outro privado');
+
+  const novo = await editor.pedir('/api/cards', { metodo: 'POST', corpo: { label: `Cartão ${SUFIXO}`, profileId: idPerfilA } });
   certo(novo.status < 300, 'o editor cria um cartão');
   const cartao = novo.dados;
   certo(/^[A-Za-z0-9_-]{22}$/.test(cartao?.token ?? ''), 'com um token de 128 bits em base64url, não sequencial');
@@ -385,13 +495,13 @@ try {
 
   const ativo = await publico(`/api/public/cards/${cartao.token}`);
   igual(ativo.status, 200, 'e a página pública passa a responder');
-  certo(!ativo.texto.includes('privado@acme.test'), 'sem o contacto marcado como privado (vista public_profiles)');
+  certo(!ativo.texto.includes(EMAIL_PRIVADO), 'sem o contacto marcado como privado (vista public_profiles)');
   certo(!/company_id|owner_user_id|companyId/.test(ativo.texto), 'e sem campos internos');
 
   const vcf = await publico(`/api/public/cards/${cartao.token}/contact.vcf`);
   igual(vcf.status, 200, 'o VCF é gerado pelo servidor');
   certo(vcf.texto.includes('BEGIN:VCARD') && vcf.texto.includes('VERSION:4.0'), 'em vCard 4.0 (RFC 6350)');
-  certo(!vcf.texto.includes('privado@acme.test'), 'e também sem o contacto privado');
+  certo(!vcf.texto.includes(EMAIL_PRIVADO), 'e também sem o contacto privado');
 
   for (const estado of ['lost', 'block']) {
     certo((await editor.pedir(`/api/cards/${cartao.id}/${estado}`, { metodo: 'POST' })).status < 300, `o editor marca o cartão como ${estado}`);
@@ -403,21 +513,30 @@ try {
 
   // O visitante é anónimo mas o endpoint continua atrás do CsrfGuard: precisa do token da sessão
   // anónima e da origem certa (regra 7). É o que o frontend faz.
+  // O cartão da secção 6 terminou bloqueado, por isso os eventos usam um cartão ativo criado agora.
+  const paraEventos = await editor.pedir('/api/cards', {
+    metodo: 'POST',
+    corpo: { label: `Cartão de eventos ${SUFIXO}`, profileId: idPerfilA },
+  });
+  await editor.pedir(`/api/cards/${paraEventos.dados?.id}/activate`, { metodo: 'POST' });
+  const tokenAtivo = paraEventos.dados?.token;
+  if (!tokenAtivo) throw new Error('não foi possível criar o cartão para os eventos');
+
   const visitante = new Cliente('visitante');
   await visitante.sessao();
   const foraDaLista = await visitante.pedir('/api/public/events', {
     metodo: 'POST',
-    corpo: { type: 'roubar_dados', token: MOCK_TOKENS.activeCard },
+    corpo: { type: 'roubar_dados', token: tokenAtivo },
   });
   certo(foraDaLista.status >= 400, 'um tipo de evento fora da lista é recusado');
   const valido = await visitante.pedir('/api/public/events', {
     metodo: 'POST',
-    corpo: { type: 'view', token: MOCK_TOKENS.activeCard },
+    corpo: { type: 'view', token: tokenAtivo },
   });
   certo(valido.status < 300, 'e um evento da lista é aceito sem sessão (o visitante é anónimo)');
   const semCsrfPublico = await visitante.pedir('/api/public/events', {
     metodo: 'POST',
-    corpo: { type: 'view', token: MOCK_TOKENS.activeCard },
+    corpo: { type: 'view', token: tokenAtivo },
     csrf: false,
   });
   igual(semCsrfPublico.status, 403, 'mas sem o token CSRF nem o visitante passa');
@@ -450,7 +569,7 @@ try {
   igual(envio.status, 204, 'os bytes do PNG são aceitos');
   igual((await editor.enviarBytes(pedido.dados.uploadUrl, PNG, 'image/png')).status, 404, 'e o mesmo pedido não aceita um segundo envio');
 
-  const comFoto = await editor.pedir('/api/profiles/p_paula', { metodo: 'PATCH', corpo: { photoFileId: pedido.dados.fileId } });
+  const comFoto = await editor.pedir(`/api/profiles/${idPerfilA}`, { metodo: 'PATCH', corpo: { photoFileId: pedido.dados.fileId } });
   igual(comFoto.status, 200, 'o perfil consome o upload');
   const endereco = comFoto.dados?.photoUrl ?? '';
   const enderecoValido = /^\/api\/public\/images\/profile_photo\/[0-9a-f-]{36}\.webp$/.test(endereco);
@@ -485,7 +604,7 @@ try {
   const antesDoEmail = readdirSync('.docker/emails').length;
   const enviado = await editor.pedir('/api/contact-shares', {
     metodo: 'POST',
-    corpo: { profileId: 'p_paula', channel: 'email', recipient: { name: 'Cliente de Teste', email: `cliente.${SUFIXO}@exemplo.test` } },
+    corpo: { profileId: idPerfilA, channel: 'email', recipient: { name: 'Cliente de Teste', email: `cliente.${SUFIXO}@exemplo.test` } },
   });
   certo(enviado.status < 300, 'o envio por email é aceito (sem nenhuma chave do Resend)');
   const novosFicheiros = readdirSync('.docker/emails').length - antesDoEmail;

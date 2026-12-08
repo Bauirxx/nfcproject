@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { ServiceUnavailableException } from '@nestjs/common';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { loadEnv } from '../config/env';
-import { isSafeObjectPath, LocalObjectStore, objectStoreFactory, type ObjectStore } from './object-store';
+import { isSafeObjectPath, LocalObjectStore, objectStoreFactory, supabaseObjectStore, type SupabaseStorage } from './object-store';
 import { PUBLIC_BUCKET, QUARANTINE_BUCKET } from './uploads.service';
 
 const bytes = new Uint8Array([1, 2, 3, 4]);
@@ -85,15 +85,25 @@ describe('LocalObjectStore', () => {
 });
 
 describe('objectStoreFactory', () => {
-  const supabase = { configured: true, putObject: vi.fn(), removeObjects: vi.fn() } satisfies ObjectStore;
+  const supabase = (storageConfigured = true) =>
+    ({ storageConfigured, putObject: vi.fn(), removeObjects: vi.fn() }) satisfies SupabaseStorage;
 
-  it('por omissão devolve o Supabase Storage', () => {
-    expect(objectStoreFactory(loadEnv({}), supabase)).toBe(supabase);
-    expect(objectStoreFactory(loadEnv({ UPLOADS_DRIVER: 'supabase' }), supabase)).toBe(supabase);
+  it('por omissão delega no Supabase Storage', async () => {
+    const admin = supabase();
+    const store = objectStoreFactory(loadEnv({}), admin);
+    expect(store.configured).toBe(true);
+    await store.putObject(PUBLIC_BUCKET, 'theme_logo/a.webp', bytes, 'image/webp');
+    expect(admin.putObject).toHaveBeenCalledWith(PUBLIC_BUCKET, 'theme_logo/a.webp', bytes, 'image/webp');
+  });
+
+  it('o `configured` dos uploads é o do Storage, não o do Auth (ADR-0031)', () => {
+    // Com o Storage noutro projeto, o Auth pode estar pronto e o Storage não — e o contrário.
+    expect(supabaseObjectStore(supabase(false)).configured).toBe(false);
+    expect(supabaseObjectStore(supabase(true)).configured).toBe(true);
   });
 
   it('com UPLOADS_DRIVER=local devolve o armazenamento em disco', () => {
-    const store = objectStoreFactory(loadEnv({ UPLOADS_DRIVER: 'local', UPLOADS_LOCAL_DIR: '/dados/uploads' }), supabase);
+    const store = objectStoreFactory(loadEnv({ UPLOADS_DRIVER: 'local', UPLOADS_LOCAL_DIR: '/dados/uploads' }), supabase());
     expect(store).toBeInstanceOf(LocalObjectStore);
     expect((store as LocalObjectStore).root).toBe('/dados/uploads');
   });

@@ -154,10 +154,19 @@ services:
       TRUST_PROXY_HOPS: '1'
       # Substitutos locais do Storage e do Resend (ADR-0030). As duas variáveis são recusadas no arranque
       # com NODE_ENV=production, por isso não há como seguirem para o deploy por distração.
-      UPLOADS_DRIVER: local
+      # Por omissão, os substitutos locais. Para correr como foi desenhado (ADR-0031), ponha em
+      # `.docker/env`: UPLOADS_DRIVER=supabase com SUPABASE_STORAGE_URL e
+      # SUPABASE_STORAGE_SERVICE_ROLE_KEY, e EMAIL_TRANSPORT=resend com RESEND_API_KEY.
+      UPLOADS_DRIVER: ${UPLOADS_DRIVER:-local}
       UPLOADS_LOCAL_DIR: /dados/uploads
-      EMAIL_TRANSPORT: ficheiro
+      EMAIL_TRANSPORT: ${EMAIL_TRANSPORT:-ficheiro}
       EMAIL_LOCAL_DIR: /dados/emails
+      # Projeto Supabase só para o Storage: o Auth continua a ser o GoTrue do compose (ADR-0031).
+      SUPABASE_STORAGE_URL: ${SUPABASE_STORAGE_URL:-}
+      SUPABASE_STORAGE_SERVICE_ROLE_KEY: ${SUPABASE_STORAGE_SERVICE_ROLE_KEY:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-NFC Business <onboarding@resend.dev>}
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
     volumes:
       # Montagens no projeto, não volumes anónimos: as imagens e os emails ficam à vista em `.docker/`,
       # que está no `.gitignore`. Os emails abrem-se no browser a partir daqui.

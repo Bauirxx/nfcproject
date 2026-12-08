@@ -54,6 +54,19 @@ export const envSchema = z.object({
    * Sem ela, convites e uploads respondem 503.
    */
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(20, 'too_short').optional(),
+  /**
+   * Projeto Supabase do **Storage**, quando for diferente do do Auth. Serve a um caso só: o stack local
+   * em Docker, onde o Auth é o GoTrue do compose mas as imagens podem ir para o Storage verdadeiro
+   * (ADR-0031). Sem isto, apontar o `SUPABASE_URL` ao projeto real levava o Auth com ele e o stack
+   * deixava de ser local. Em produção fica vazio: Auth e Storage são o mesmo projeto.
+   */
+  SUPABASE_STORAGE_URL: z
+    .string()
+    .url()
+    .transform((value) => new URL(value).origin)
+    .optional(),
+  /** Chave service_role do projeto do Storage. Obrigatória se o `SUPABASE_STORAGE_URL` for usado. */
+  SUPABASE_STORAGE_SERVICE_ROLE_KEY: z.string().min(20, 'too_short').optional(),
   /** Chave da API do Resend (email transacional do envio de contacto). Sem ela, o canal email responde 503. */
   RESEND_API_KEY: z.string().min(10, 'too_short').optional(),
   /** Remetente dos emails, por exemplo `NFC Business <contacto@o-seu-dominio>` (domínio com SPF, DKIM e DMARC). */
@@ -116,7 +129,11 @@ export type Env = z.infer<typeof envSchema>;
 
 /** Lê e valida o ambiente. Lança com a lista de campos em falta; em produção o Supabase é obrigatório. */
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
-  const result = envSchema.safeParse(source);
+  // Uma variável vazia é **não definida**, não um valor: o `docker compose` e os painéis de alojamento
+  // passam `CHAVE=` para as que não estão preenchidas, e sem isto uma chave vazia fazia o arranque falhar
+  // com «too_short» em vez de a aplicação seguir sem essa capacidade.
+  const limpo = Object.fromEntries(Object.entries(source).filter(([, valor]) => valor !== ''));
+  const result = envSchema.safeParse(limpo);
   if (!result.success) {
     const fields = result.error.issues.map((issue) => issue.path.join('.') || '(raiz)').join(', ');
     throw new Error(`Configuração de ambiente inválida: ${fields}.`);
@@ -140,6 +157,10 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     if (env.EMAIL_TRANSPORT === 'ficheiro') {
       throw new Error('Configuração de ambiente inválida: EMAIL_TRANSPORT=ficheiro não é permitido em produção.');
     }
+  }
+  // Um Storage noutro projeto precisa da chave desse projeto: a do Auth não serve lá.
+  if (env.SUPABASE_STORAGE_URL && !env.SUPABASE_STORAGE_SERVICE_ROLE_KEY) {
+    throw new Error('Configuração de ambiente inválida: SUPABASE_STORAGE_URL exige SUPABASE_STORAGE_SERVICE_ROLE_KEY.');
   }
   // Um driver escolhido sem a pasta onde escrever falharia no primeiro upload, não no arranque.
   if (env.UPLOADS_DRIVER === 'local' && !env.UPLOADS_LOCAL_DIR) {

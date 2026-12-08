@@ -64,12 +64,46 @@ for tentativa in $(seq 1 30); do
 done
 echo "  $(verde 'OK')   backend de pé"
 
+como_postgres() {
+  compose exec -T db psql -U postgres -d postgres -tAq -c "$1" 2>&1 | tr -d '\r' || true
+}
+
+# Apaga as empresas que a verificação criou, como `postgres`.
+#
+# Duas coisas que se descobriram aqui e que vale a pena saber:
+#
+#  1. a API **não tem** DELETE de empresas, de propósito (regra 11: o histórico não se reescreve);
+#  2. nem o superutilizador apaga uma empresa com histórico pela via normal — a chave estrangeira do
+#     `audit_logs` é `on delete set null`, e o gatilho append-only recusa esse próprio UPDATE. A regra 11
+#     é mais forte do que parecia.
+#
+# Por isso a limpeza desliga o gatilho **dentro de uma transação**, apaga só os registos das empresas da
+# verificação, apaga as empresas e volta a ligá-lo. Isto é o privilégio do dono do schema numa base de
+# dados local, nunca da aplicação: o `app_backend` continua a ser recusado, como o bloco 8 verifica. O
+# estado do gatilho é confirmado logo a seguir.
+limpar_empresas() {
+  como_postgres "$(cat <<'SQL'
+begin;
+alter table app.audit_logs disable trigger audit_logs_no_change;
+delete from app.audit_logs where company_id in (select id from app.companies where name like 'Verificacao %');
+with apagadas as (delete from app.companies where name like 'Verificacao %' returning 1) select count(*) from apagadas;
+alter table app.audit_logs enable trigger audit_logs_no_change;
+commit;
+SQL
+)" | grep -E '^[0-9]+$' | tail -1
+}
+
 # Saída 2 = o limite de tentativas foi atingido mesmo assim; não é uma falha de verificação.
 node scripts/docker/verificar.mjs
 ESTADO_HTTP=$?
 case "$ESTADO_HTTP" in
   0) ;;
-  2) echo; echo "$(vermelho 'Verificação interrompida pelo limite de tentativas.') Espere um minuto e repita."; exit 2 ;;
+  2)
+    echo
+    echo "$(vermelho 'Verificação interrompida pelo limite de tentativas.') Espere um minuto e repita."
+    echo "  ($(limpar_empresas) empresa(s) de verificação apagada(s))"
+    exit 2
+    ;;
   *) FALHAS=$((FALHAS + 1)) ;;
 esac
 
@@ -104,10 +138,6 @@ commit;
 SQL
 }
 
-como_postgres() {
-  compose exec -T db psql -U postgres -d postgres -tAq -c "$1" 2>&1 | tr -d '\r' || true
-}
-
 # 'recusado' se a saída contiver uma recusa do PostgreSQL; 'PASSOU' se a operação foi aceita.
 foi_recusado() {
   case "$1" in
@@ -126,14 +156,19 @@ verificar 'o app_backend não alcança o schema auth do GoTrue' 'recusado' \
 
 # `audit_logs` é append-only (regra 11): nem a aplicação pode reescrever o histórico. Tem de ser com
 # contexto de empresa e sobre linhas que existem, senão não se está a testar a proteção.
-LINHAS_ACME="$(como_backend_na_empresa co_acme 'select count(*) from app.audit_logs;' | sed -n '2p' | tr -d '[:space:]')"
+# A empresa é a que a verificação acabou de criar pela API: não há dados semeados (ADR-0031).
+EMPRESA="$(como_postgres "select id from app.companies where name like 'Verificacao %' order by created_at desc limit 1" | tail -1 | tr -d '[:space:]')"
+verificar 'a empresa criada pela verificação está na base de dados' 'sim' \
+  "$([ -n "$EMPRESA" ] && echo sim || echo nao)"
+
+LINHAS="$(como_backend_na_empresa "$EMPRESA" 'select count(*) from app.audit_logs;' | sed -n '2p' | tr -d '[:space:]')"
 verificar 'com contexto de empresa, a RLS mostra os registos dessa empresa' 'sim' \
-  "$([ "${LINHAS_ACME:-0}" -gt 0 ] 2>/dev/null && echo sim || echo nao)"
+  "$([ "${LINHAS:-0}" -gt 0 ] 2>/dev/null && echo sim || echo nao)"
 
 verificar 'nem a aplicação pode alterar audit_logs' 'recusado' \
-  "$(foi_recusado "$(como_backend_na_empresa co_acme "update app.audit_logs set action = 'alterado' where company_id = 'co_acme';")")"
+  "$(foi_recusado "$(como_backend_na_empresa "$EMPRESA" "update app.audit_logs set action = 'alterado' where company_id = '$EMPRESA';")")"
 verificar 'nem apagar de audit_logs' 'recusado' \
-  "$(foi_recusado "$(como_backend_na_empresa co_acme "delete from app.audit_logs where company_id = 'co_acme';")")"
+  "$(foi_recusado "$(como_backend_na_empresa "$EMPRESA" "delete from app.audit_logs where company_id = '$EMPRESA';")")"
 
 # Sem contexto de empresa na transação, a RLS não deixa ver dados de nenhuma.
 verificar 'sem contexto de empresa, a RLS não devolve perfis' '0' \
@@ -144,6 +179,14 @@ verificar 'o login ficou registado em audit_logs' 'sim' \
 
 verificar 'nenhuma password nem token nos audit_logs' 'nao' \
   "$(como_postgres "select count(*) > 0 from app.audit_logs where (to_jsonb(app.audit_logs.*)::text ~* '(password|secret|bearer |eyJ)')" | tail -1 | tr -d '[:space:]' | sed 's/^t$/sim/;s/^f$/nao/')"
+
+echo
+echo '9. Limpeza'
+verificar 'as empresas da verificação foram apagadas' '0' \
+  "$(limpar_empresas >/dev/null; como_postgres "select count(*) from app.companies where name like 'Verificacao %'" | tail -1 | tr -d '[:space:]')"
+# Se o gatilho ficasse desligado, a garantia de append-only ficava silenciosamente desfeita.
+verificar 'e o gatilho append-only do audit_logs voltou a ficar ligado' 'O' \
+  "$(como_postgres "select tgenabled from pg_trigger where tgname = 'audit_logs_no_change'" | tail -1 | tr -d '[:space:]')"
 
 echo
 if [ "$FALHAS" -eq 0 ]; then
