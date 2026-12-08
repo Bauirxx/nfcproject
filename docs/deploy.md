@@ -110,6 +110,32 @@ respostas que passam pelo edge, e o serviço do Render também é público. Os d
 seguros por si sós. Pela mesma razão, o IP do cliente não é uma identidade de confiança no caminho
 direto: ver o ADR-0025 antes de criar qualquer limite novo por IP.
 
+## Antes de publicar: correr o stack em Docker
+
+Desde o ADR-0029 há uma forma de experimentar a plataforma inteira em local, **com login**, antes de
+tocar na produção:
+
+```sh
+scripts/docker-local.sh      # http://127.0.0.1:8080
+```
+
+Levanta PostgreSQL, Supabase Auth (GoTrue) a sério, o backend e o frontend com a CSP de produção, e no
+fim corre 11 verificações. Vale a pena fazer isto antes de um deploy: apanha o que os testes não apanham
+(a CSP a bloquear algo, um caminho de asset errado, o `index.html` em modo SPA, uma variável de ambiente
+em falta). Ver [docker.md](docker.md).
+
+## As imagens Docker como alternativa ao build no painel
+
+`docker/api.Dockerfile` e `docker/web.Dockerfile` produzem o mesmo artefacto em qualquer máquina e no CI
+(job *Imagens Docker*). A imagem do backend traz a versão do Node, o comando de arranque, o `HEALTHCHECK`
+e `NODE_ENV=production`, o que elimina o `buildCommand` e o `startCommand` escritos à mão no painel.
+
+**O deploy atual continua a ser o descrito acima** (Render com `render.yaml`, Vercel com `vercel.json`):
+trocar o caminho do deploy é uma decisão à parte e não se faz no mesmo passo que a mudança do ambiente
+local — se algo quebrar, não se sabe qual dos dois foi. Quando se trocar, no Render é
+*New → Web Service → Docker* com `dockerfilePath: docker/api.Dockerfile`, e as mesmas variáveis de
+ambiente do `render.yaml` (menos `NODE_VERSION`, que passa a vir da imagem).
+
 ## Notas
 
 - As chaves do Supabase ficam só nos painéis do Render e do Vercel (e no `.env` local), nunca no repositório.

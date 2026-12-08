@@ -6,7 +6,7 @@ Decisão e justificação no [ADR-0020](adr/0020-ci-de-seguranca.md). O workflow
 
 1. **Proteger a `main`.** No GitHub, em **Settings > Branches**, crie uma regra para `main`:
    - ative «Require status checks to pass»;
-   - marque os jobs do CI: *Segredos (gitleaks)*, *Tipos, lint, testes e builds*, *Ponta a ponta (Playwright)*, *Base de dados (migrações e testes de integração)*, *Vulnerabilidades em dependências*, *Análise estática (Semgrep)* e *SBOM (syft)*.
+   - marque os jobs do CI: *Segredos (gitleaks)*, *Tipos, lint, testes e builds*, *Ponta a ponta (Playwright)*, *Base de dados (migrações e testes de integração)*, *Vulnerabilidades em dependências*, *Análise estática (Semgrep)*, *Imagens Docker* e *SBOM (syft)*.
 2. **Correções de segurança.** Em **Settings > Advanced Security**, ative *Dependabot alerts* e *Dependabot security updates*.
 3. **Bloquear o deploy do backend com o CI vermelho.** No Render, no serviço do backend, vá a **Settings > Build & Deploy > Auto-Deploy** e escolha **After CI Checks Pass**.
 4. **Bloquear o deploy do frontend com o CI vermelho (opcional).** O Vercel não espera pelo CI por defeito. Pode limitá-lo à produção com **Settings > Git > Ignored Build Step**, ou ligar a produção só depois do CI.

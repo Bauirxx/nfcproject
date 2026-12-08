@@ -1,6 +1,6 @@
 # PROJECT_STATE — NFC Business
 
-Atualizado em 2026-12-02. **Para retomar noutro PC, comece pela secção «Registo de continuidade» no fim deste ficheiro.**
+Atualizado em 2026-12-08. **Para retomar noutro PC, comece pela secção «Registo de continuidade» no fim deste ficheiro.**
 
 ## Identificação
 
@@ -23,7 +23,8 @@ Atualizado em 2026-12-02. **Para retomar noutro PC, comece pela secção «Regis
 - Base de dados:
   - o backend liga-se como `app_backend`, sem BYPASSRLS, com RLS por transação (`app.company_id`);
   - a service_role só é usada no `SupabaseAdminService` (convites, membros, Storage; ADR-0017).
-- Decisões em `docs/adr/0001` a `0022`; grafo em `docs/codebase-graph.md`; requisitos em `docs/requirements.md`.
+- **Três modos locais** (`docs/desenvolvimento-local.md`): API simulada (`pnpm dev`, MSW), backend leve (`scripts/dev-local.sh`, só a página pública) e **stack completo em Docker** (`scripts/docker-local.sh`, com Supabase Auth a sério — é o único onde o login funciona contra o backend real; ADR-0029, `docs/docker.md`).
+- Decisões em `docs/adr/0001` a `0029`; grafo em `docs/codebase-graph.md`; requisitos em `docs/requirements.md`.
 - Operação:
   - CI de segurança: `docs/ci.md`;
   - cópias de segurança: `docs/backup.md`;
@@ -75,6 +76,7 @@ O que mais existe e está verificado:
 
 | Tarefa | Estado | O que falta |
 | --- | --- | --- |
+| T-BE-17 Stack em Docker e imagens de deploy (ADR-0029) | Em desenvolvimento | Critérios 1 a 5 verificados em local a 2026-12-08 (login e painel contra o backend real, gitleaks limpo no que é versionado, `app_backend` sem BYPASSRLS, `DATABASE_SSL=disable` recusado em produção, as três cópias da CSP comparadas por teste). Falta: o job `images` correr no CI (depende do pull request) |
 | T-BE-05 Página pública no backend | Em revisão | Confirmar `TRUST_PROXY_HOPS=2` nos logs de produção (o IP certo nos limites) |
 | T-BE-09 Cópias de segurança (ADR-0022) | Em testes | Critérios 1 e 2 cumpridos (scripts testados nos dois sistemas; primeira cópia feita a 2026-11-20). Falta ao dono: copiar a cópia para fora do Mac e o primeiro restauro num projeto Supabase de teste (`docs/backup.md`, secção 3) |
 | T-BE-10 Plano de incidentes | Em revisão | Dono: preencher os contactos e fazer a primeira simulação |
@@ -113,7 +115,7 @@ Fase 5 (antes de gravar os chips definitivos):
 
 ## Decisões
 
-Ver `docs/adr/` (0001 a 0022). A estratégia de testes e a API simulada estão no ADR-0009; os códigos de erro da API simulada a confirmar pelo backend estão no complemento do ADR-0004.
+Ver `docs/adr/` (0001 a 0029). A estratégia de testes e a API simulada estão no ADR-0009; os códigos de erro da API simulada a confirmar pelo backend estão no complemento do ADR-0004. O ambiente local em Docker e as imagens de deploy estão no ADR-0029.
 
 Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
 
@@ -123,6 +125,21 @@ Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
 
 ## Alterações recentes
 
+- 2026-12-08: **Stack local completo em Docker, com login a funcionar (T-BE-17, ADR-0029).**
+  - O buraco que isto tapa: **o painel contra o backend real nunca tinha corrido fora de produção.** A autenticação é feita pelo Supabase Auth do lado do servidor (regra 1) e não havia substituto local, por isso tudo o que depende de uma sessão — login, MFA, convites, RBAC, verificação de posse — só se via em testes ou em produção. Validar em produção o que nunca correu fora dela é a ordem errada, e no fim da fase 3 há coisas que não se desfazem (os chips gravam o endereço para sempre, ADR-0026).
+  - `docker-compose.yml` com seis serviços: PostgreSQL 17 com os papéis do Supabase, **GoTrue (o Supabase Auth a sério, a mesma imagem que a Supabase corre)**, um gateway nginx de vinte linhas com a rota `/auth/v1`, a aplicação das migrações, o backend e o frontend com a CSP de produção. Sem o CLI do Supabase: não é ele que faz o deploy, e obrigava a instalar um CLI e a subir uma dúzia de contentores.
+  - **Verificado a funcionar, não inferido:** login por `curl` e pela interface (cookies HttpOnly, refresh restrito a `/api/auth`); o fluxo completo de **MFA** (setup → código TOTP → confirm → `mfaEnabled: true`) contra o GoTrue real; RBAC (o `company_editor` recebe 403 em membros, empresas e auditoria); isolamento entre empresas (404); a página pública sem o contacto privado; e o painel no browser sem um erro de consola.
+  - **Nenhum segredo no repositório** (regra 9): `scripts/docker/gerar-chaves.mjs` gera por máquina as passwords, o `JWT_SECRET` e as chaves `anon`/`service_role` para `.docker/env` (modo 600, no `.gitignore`). As contas de demonstração vêm de `apps/web/src/mocks/credentials.ts`, a fonte que já existia. O gitleaks 8.30.1 encontra 8 ocorrências, **todas em ficheiros que o Git ignora** (`.docker/env` e o `dist/` do build): zero no que seria commitado.
+  - **As imagens são também o artefacto de deploy.** `docker/{api,web}.Dockerfile`, com as bases fixadas por digest, `--frozen-lockfile` e sem privilégios; a do backend traz a versão do Node, o comando de arranque, o `HEALTHCHECK` e `NODE_ENV=production`. Job `images` novo no CI, que as constrói e arranca cada uma. O `render.yaml` e o `vercel.json` **ficam como estão**: mudar o caminho do deploy é uma decisão à parte.
+  - **`DATABASE_SSL`, uma exceção que não existe em produção.** O `sslOptions()` exigia TLS em tudo o que não fosse loopback, e na rede do compose o anfitrião é `db`. Em vez de alargar a regra a «redes privadas» — que não se deduz de um nome —, a exceção é declarada, e o `loadEnv` **recusa o arranque** com `NODE_ENV=production` e `DATABASE_SSL=disable`. 7 testes novos.
+  - **A CSP deixou de ter três cópias à solta.** Saiu do `vite.config.ts` para `apps/web/content-security-policy.ts`, e `src/test/security-headers.test.ts` (12 testes) compara-a com o `vercel.json` e com o nginx do Docker, e confirma que cada `location` do nginx inclui os cabeçalhos — o nginx não os herda, e um `location` sem eles serviria ficheiros sem CSP nenhuma.
+  - **Dois defeitos reais encontrados e corrigidos pelo caminho:**
+    1. o contentor do frontend **não arrancava** se o backend não resolvesse: com o nome escrito no `proxy_pass`, o nginx resolve-o no arranque e recusa-se a subir. Em produção, a API em baixo levaria o frontend com ela, e a página pública (cujo HTML não precisa de backend) deixava de ser servida. O destino passou a estar numa variável com `resolver`: o frontend fica de pé e só `/api` dá 502;
+    2. `scripts/test-integration.sh` usava uma porta fixa (55433) e morria com «could not start server» quando estava ocupada — foi o que aconteceu com um contentor PostgreSQL de outro projeto. `scripts/lib/postgres-temporario.sh` passou a procurar a primeira porta livre e a mostrar o log do `pg_ctl` quando falha.
+  - **`scripts/docker-verificar.sh`: 67 verificações funcionais** contra o stack de pé, que é a única forma de provar o que exige a plataforma inteira — o `pnpm test` não tem servidor e os testes de integração têm PostgreSQL mas não têm Auth. Cobre sessão e CSRF, os cookies da regra 1, RBAC por papel, **MFA TOTP de ponta a ponta contra o GoTrue** (inclusive o segundo passo de um login seguinte), isolamento entre empresas pela API, ciclo de vida do cartão, página pública, VCF, eventos e os privilégios do `app_backend` na base de dados. Cria e apaga as suas próprias contas.
+  - **Três defeitos no próprio script, encontrados e corrigidos** — vale registá-los porque todos faziam verificações passar ou falhar por motivos errados: (1) a conta da Beta era `company_admin`, que exige MFA, por isso o login ficava a meio, os recursos não nasciam e os quatro testes de isolamento **passavam por os ids serem `undefined`**, não por serem de outra empresa (agora é `company_editor` e o script aborta se os recursos não nascerem); (2) com `pipefail`, um `psql` que falha — o resultado *esperado* nos testes de privilégios — fazia o pipeline devolver erro mesmo quando o `grep` encontrava a mensagem, e três verificações diziam o contrário do que viam; (3) os testes de append-only do `audit_logs` corriam sem contexto de empresa, onde a RLS filtra tudo e um `update` afeta 0 linhas **sem erro**: não mediam nada. As três do bloco da base de dados foram depois confirmadas por mutação — conceder os privilégios ao `app_backend` fá-las falhar, e revogá-los volta a passar.
+  - O script **reinicia o backend antes de começar**, de propósito: os limites de tentativas são contadores em memória (5 logins por minuto por IP, regra 1) e a verificação faz 5 logins. Sem o reinício, duas execuções no mesmo minuto davam vinte falhas sem relação aparente. Duas execuções seguidas passam.
+  - O que **continua** a precisar do Supabase a sério, e está declarado: os **uploads** (sem Storage local; o gateway responde 501 e o backend converte no 503 `uploads_unavailable` que o contrato já prevê) e o **email** do envio de contacto (precisa de uma chave do Resend). O `storage-api` arrasta o PostgREST, que é a Data API que a regra 3 mantém fora do caminho.
 - 2026-12-04: **Testes de integração sem Supabase (T-BE-16, ADR-0028): o critério de saída da fase 2 passa a ser verificado no CI.**
   - Os sete ficheiros `*.integration.test.ts` do backend só corriam com o `DATABASE_URL` de um projeto Supabase real. Consequência: **nunca correram no CI** (que não tem nem deve ter credenciais de uma base de dados a sério) e ficaram semanas sem correr em máquina nenhuma, por falta do `.env`. O critério de saída da fase 2 — «os testes de isolamento entre empresas passam» — era uma afirmação baseada numa execução manual de 2026-11-19 noutro computador.
   - O acoplamento era acidental. Cinco dos sete ficheiros só precisavam de PostgreSQL. Os outros dois pareciam precisar do Supabase, mas o que lhes faltava eram **duas capacidades que o `app_backend` não tem — e não deve ter**: criar linhas em `auth.users` (a chave estrangeira de `app.users`) e guardar ficheiros. O `isolation` chamava o Supabase Auth só para a primeira; o `SupabaseAdminService` já estava lá como duplo.
@@ -376,10 +393,12 @@ Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
 
 ## Estado dos testes
 
-Verificado a 2026-12-04:
+Verificado a 2026-12-08:
 - `pnpm typecheck`: sem erros.
 - `pnpm lint`: sem erros nem avisos.
-- `pnpm test`: **593 testes a passar** (91 em `packages/shared`, 359 em `apps/web`, 143 em `apps/api`; mais 46 de integração ignorados sem `DB_INTEGRATION=1`).
+- `pnpm test`: **619 testes a passar** (91 em `packages/shared`, 371 em `apps/web`, 157 em `apps/api`; mais 46 de integração ignorados sem `DB_INTEGRATION=1`). O «593» aqui registado a 2026-12-04 estava desatualizado em 7: a soma usava 143 na API, quando já eram 150.
+- `scripts/docker-local.sh`: **11 verificações a passar** e o stack completo de pé. `scripts/docker-verificar.sh`: **67 verificações funcionais a passar**, duas execuções seguidas, com as três do bloco da base de dados confirmadas por mutação. Verificado à mão por `curl` e no browser: login (cookies HttpOnly, refresh restrito a `/api/auth`), fluxo completo do MFA contra o GoTrue real, RBAC (403 cruzado), isolamento entre empresas (404), página pública sem o contacto privado, cartão bloqueado com 404 neutro, e nenhum erro de consola no painel.
+- gitleaks 8.30.1 (em contentor): 8 ocorrências, **todas em ficheiros ignorados pelo Git** (`.docker/env` e `apps/web/dist/`); zero no que seria commitado.
 - `pnpm --filter @nfc-business/web test:e2e`: **54 execuções a passar** (27 testes × `desktop` e `mobile-360`), contra o build com a CSP de produção.
 - Builds: web com o orçamento do bundle (página pública ~77 KB gzip, abaixo de 100 KB) e api (`dist/server.cjs`, que arranca e responde em JSON).
 - CI no GitHub: cinco jobs verdes no último commit; o `e2e` e o novo passo de integração do job «Base de dados» ainda não correram lá (as alterações não estão commitadas).
@@ -390,7 +409,43 @@ Verificado a 2026-12-04:
 
 ## Registo de continuidade
 
-### Retomar aqui (sessão de 2026-12-04, Mac novo)
+### Retomar aqui (sessão de 2026-12-08, Mac novo)
+
+**Última tarefa: T-BE-17, stack local completo em Docker (ADR-0029), em desenvolvimento.**
+
+**Estado exato.** Tudo funciona em local e **nada está commitado** desta sessão. O branch continua
+`testes-locais-e-pendencias`, com os 8 commits de 2026-12-04 já empurrados e **o pull request ainda por
+abrir**: https://github.com/Bauirxx/nfcproject/pull/new/testes-locais-e-pendencias. Sem o PR o CI não
+corre, porque o workflow só dispara em `push` para `main` e em `pull_request`.
+
+**Ficheiros desta sessão, por área.**
+- Stack: `docker-compose.yml`, `.dockerignore`, `docker/{api,web}.Dockerfile`,
+  `docker/{web-nginx,web-security-headers,supabase-gateway}.conf`, `docker/db-init/00-papeis-e-schemas.sh`,
+  `scripts/docker-local.sh`, `scripts/docker-verificar.sh`, `scripts/docker/{gerar-chaves,semear-contas,verificar}.mjs`, `.gitignore` (`.docker/`).
+- Código: `apps/api/src/config/env{,.test}.ts` e `apps/api/src/database/database.service{,.test}.ts`
+  (`DATABASE_SSL`), `apps/api/src/test/integration.ts`, `apps/web/content-security-policy.ts`,
+  `apps/web/vite.config.ts`, `apps/web/src/test/security-headers.test.ts`, `apps/web/tsconfig{,.node}.json`,
+  `eslint.config.mjs`, `scripts/lib/postgres-temporario.sh` (porta livre automática).
+- CI e documentação: `.github/workflows/ci.yml` (job `images`), `docs/adr/0029-…`, `docs/docker.md`,
+  `docs/desenvolvimento-local.md`, `docs/deploy.md`, `docs/requirements.md` (T-BE-17),
+  `docs/codebase-graph.md` (secção 6.5), este ficheiro.
+
+**Para arrancar o ambiente, num comando:**
+```sh
+scripts/docker-local.sh        # http://127.0.0.1:8080, login com edu.editor@acme.test
+```
+As contas são as de `docs/chaves-de-demonstracao.md`. **As chaves TOTP daquele ficheiro não servem aqui**:
+o GoTrue é o verdadeiro e gera a sua própria, por isso os administradores configuram o MFA no primeiro
+login. Tudo em `docs/docker.md`.
+
+**O que falta nesta tarefa:** só o job `images` correr no GitHub, o que depende de abrir o pull request.
+
+**Atenção, uma coisa que não é do projeto:** ao arrancar o Docker Desktop subiu também um contentor de
+outro projeto seu, `baquirxxxx-postgres-1`, na porta 55433 — era a porta fixa do `test-integration.sh`,
+que por isso falhava. O script passou a procurar uma porta livre, mas o contentor continua a correr: pare-o
+se não precisar dele (`docker stop baquirxxxx-postgres-1`). Não o parei por não ser meu.
+
+### Sessão anterior (2026-12-04, Mac novo)
 
 **Estado exato.**
 - **Tudo commitado e empurrado** a 2026-12-04, no branch `testes-locais-e-pendencias` (8 commits temáticos, 83 ficheiros). **Falta abrir o pull request** — sem ele o CI não corre, porque o workflow só dispara em `push` para `main` e em `pull_request`: https://github.com/Bauirxx/nfcproject/pull/new/testes-locais-e-pendencias. Em `main` não foi tocado nada, por isso o Render ainda não fez deploy. Em local, verde: `typecheck`, `lint`, `pnpm test` (593), `test:e2e` (54), `scripts/test-migrations.sh`, `scripts/test-integration.sh` (45 testes de integração), build e orçamento do bundle.

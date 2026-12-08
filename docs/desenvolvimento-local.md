@@ -1,14 +1,24 @@
 # Desenvolvimento local
 
-Há **dois modos**, e servem para coisas diferentes. Nenhum deles precisa de segredos nem toca na produção.
+Há **três modos**, e servem para coisas diferentes. Nenhum deles precisa de segredos nem toca na produção.
 
-| | API simulada | Backend real |
-|---|---|---|
-| Comando | `pnpm dev` | `scripts/dev-local.sh` + `API_MOCKING=false pnpm dev` |
-| Painel, com login | sim | **não** |
-| Página pública, VCF, QR Code | sim (simulados) | sim, a sério |
-| Base de dados | nenhuma | PostgreSQL 17 local, com a RLS ligada |
-| Precisa de | nada | PostgreSQL 17 instalado |
+| | API simulada | Backend real | **Docker** |
+|---|---|---|---|
+| Comando | `pnpm dev` | `scripts/dev-local.sh` + `API_MOCKING=false pnpm dev` | `scripts/docker-local.sh` |
+| Painel, com login | sim, simulado | **não** | **sim, a sério** |
+| Página pública, VCF, QR Code | sim (simulados) | sim, a sério | sim, a sério |
+| Base de dados | nenhuma | PostgreSQL 17 local, com a RLS ligada | idem, num contentor |
+| Autenticação | MSW | nenhuma | **Supabase Auth (GoTrue) a sério** |
+| Uploads de imagens | simulados | 503 | 503 |
+| Precisa de | nada | PostgreSQL 17 instalado | Docker |
+| Arranque | segundos | segundos | 3–5 min a primeira vez |
+
+**Qual usar:**
+
+- a trabalhar **no frontend** → API simulada (modo 1): é rápida, tem dados semeados e não precisa de nada;
+- a trabalhar **na página pública ou no VCF** → backend real (modo 2), que é leve e serve isso;
+- a trabalhar **no painel contra o backend**, a verificar permissões, isolamento entre empresas, MFA ou
+  convites, ou **antes de um deploy** → Docker (modo 3), que é a plataforma inteira ([docker.md](docker.md)).
 
 ## 1. API simulada: o painel completo
 
@@ -55,10 +65,11 @@ scripts/dev-local.sh --parar      # pára a base de dados (os dados ficam)
 
 ### Porque é que o login não funciona neste modo
 
-A autenticação é feita pelo Supabase Auth, do lado do servidor (regra 1), e não há substituto local no
-projeto. Sem ele não há sessão, e sem sessão não há painel. Para trabalhar no painel use o modo 1; para o
-painel contra o backend a sério é preciso um projeto Supabase e um `apps/api/.env` preenchido
-([deploy.md](deploy.md)).
+A autenticação é feita pelo Supabase Auth, do lado do servidor (regra 1), e este modo não traz nenhum: o
+`dev-local.sh` levanta só o PostgreSQL. Sem Auth não há sessão, e sem sessão não há painel.
+
+Para o painel: o modo 1 (simulado) ou o **modo 3, em Docker**, que levanta o Supabase Auth a sério e onde
+o login funciona — ver [docker.md](docker.md).
 
 ### `PUBLIC_APP_URL` tem de ser `127.0.0.1`, não `localhost`
 
@@ -67,7 +78,22 @@ O Vite serve em `127.0.0.1` (`vite.config.ts`), por isso é essa a origem que o 
 **todos** os POST são recusados com `origin_invalid` — incluindo os eventos de estatísticas, que falham em
 silêncio para o visitante. O `.env.example` já diz `127.0.0.1`.
 
-## 3. Testes
+## 3. Docker: a plataforma inteira, com login
+
+```sh
+scripts/docker-local.sh           # http://127.0.0.1:8080
+```
+
+Levanta PostgreSQL, **Supabase Auth (GoTrue) a sério**, o backend e o frontend com a CSP de produção, e
+semeia as contas de demonstração. É o único modo onde se entra no painel contra o backend real: login,
+MFA, convites, RBAC e isolamento entre empresas, tudo com a RLS a filtrar como em produção.
+
+As imagens (`docker/api.Dockerfile` e `docker/web.Dockerfile`) são também o artefacto de deploy.
+
+Tudo em [docker.md](docker.md), incluindo o que continua a precisar do Supabase a sério (uploads) e de
+uma chave do Resend (email).
+
+## 4. Testes
 
 ```sh
 pnpm check                           # typecheck, lint e 593 testes unitários
