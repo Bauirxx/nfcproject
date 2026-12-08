@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# Verificação funcional do stack em Docker, com ele já de pé (ADR-0029).
+#
+#   scripts/docker-local.sh        # levanta o stack
+#   scripts/docker-verificar.sh    # e isto prova que funciona
+#
+# Duas partes:
+#
+#   1. `scripts/docker/verificar.mjs` — pelos endpoints a sério: login contra o Supabase Auth real,
+#      cookies da regra 1, CSRF, RBAC por papel, isolamento entre empresas pela API, ciclo de vida do
+#      cartão, página pública, VCF e a lista fechada de eventos.
+#   2. aqui — pela base de dados, com o papel `app_backend`: o que a RLS e os privilégios recusam.
+#
+# Nada disto está nos testes automáticos do repositório, porque exige a plataforma inteira de pé: o
+# `pnpm test` não tem servidor, e os testes de integração têm PostgreSQL mas não têm Auth.
+# Os backticks nos textos em português são pontuação, não substituição de comandos.
+# shellcheck disable=SC2016
+set -uo pipefail
+
+cd "$(dirname "$0")/.."
+
+FICHEIRO_ENV=.docker/env
+verde() { printf '\033[32m%s\033[0m' "$1"; }
+vermelho() { printf '\033[31m%s\033[0m' "$1"; }
+
+[ -f "$FICHEIRO_ENV" ] || {
+  echo "$(vermelho 'Falta .docker/env.') Corra primeiro: scripts/docker-local.sh" >&2
+  exit 1
+}
+docker info >/dev/null 2>&1 || {
+  echo "$(vermelho 'O Docker não está a correr.')" >&2
+  exit 1
+}
+
+compose() { docker compose --env-file "$FICHEIRO_ENV" "$@"; }
+
+curl -fsS http://127.0.0.1:3000/api/health >/dev/null 2>&1 || {
+  echo "$(vermelho 'O backend não responde.') Corra: scripts/docker-local.sh" >&2
+  exit 1
+}
+
+FALHAS=0
+verificar() {
+  local nome="$1" esperado="$2" obtido="$3"
+  if [ "$obtido" = "$esperado" ]; then
+    printf '  %s   %s\n' "$(verde 'OK')" "$nome"
+  else
+    printf '  %s %s\n        esperado: %s\n        obtido:   %s\n' "$(vermelho 'FALHA')" "$nome" "$esperado" "$obtido"
+    FALHAS=$((FALHAS + 1))
+  fi
+}
+
+# O backend reinicia antes de começar. Motivo: os limites de tentativas são contadores em memória
+# (regra 1: 5 logins por minuto por IP) e esta verificação faz 5 logins. Sem o reinício, correr o script
+# duas vezes no mesmo minuto dava vinte falhas sem relação aparente — era o 429 a propagar-se.
+# Reiniciar um backend local não custa nada e torna a verificação repetível.
+echo
+echo '0. Reiniciar o backend (limpa os contadores de tentativas em memória)'
+compose restart api >/dev/null
+for tentativa in $(seq 1 30); do
+  curl -fsS http://127.0.0.1:3000/api/health >/dev/null 2>&1 && break
+  [ "$tentativa" -lt 30 ] || { echo "  $(vermelho 'FALHA') o backend não voltou"; exit 1; }
+  sleep 1
+done
+echo "  $(verde 'OK')   backend de pé"
+
+# Saída 2 = o limite de tentativas foi atingido mesmo assim; não é uma falha de verificação.
+node scripts/docker/verificar.mjs
+ESTADO_HTTP=$?
+case "$ESTADO_HTTP" in
+  0) ;;
+  2) echo; echo "$(vermelho 'Verificação interrompida pelo limite de tentativas.') Espere um minuto e repita."; exit 2 ;;
+  *) FALHAS=$((FALHAS + 1)) ;;
+esac
+
+# ----------------------------------------------------------------------------------------------------
+# Parte 2: o que a base de dados recusa ao papel da aplicação. Liga-se como `app_backend`, com a
+# password de `.docker/env` — é a ligação que o backend usa, não a do superutilizador.
+# ----------------------------------------------------------------------------------------------------
+echo
+echo '8. Privilégios do app_backend na base de dados (regras 3 e 11)'
+
+SENHA="$(grep '^APP_BACKEND_PASSWORD=' "$FICHEIRO_ENV" | cut -d= -f2-)"
+
+# Corre SQL com o papel da aplicação e devolve a saída, **sem** deixar o estado do psql abortar o
+# script. O `|| true` é essencial: com `pipefail`, um `psql` que falha (o que aqui é o resultado
+# esperado) fazia o pipeline devolver erro mesmo quando o `grep` encontrava a mensagem certa, e a
+# verificação dizia o contrário do que via.
+como_backend() {
+  compose exec -T -e PGPASSWORD="$SENHA" db \
+    psql -h 127.0.0.1 -U app_backend -d postgres -tAq -c "$1" 2>&1 | tr -d '\r' || true
+}
+
+# Idem, mas com o contexto RLS de uma empresa dentro da transação, como o backend faz em cada pedido.
+# Sem isto, a RLS filtra tudo, um `update` afeta 0 linhas **sem erro**, e um teste de append-only que
+# procurasse um erro passava sem provar nada.
+como_backend_na_empresa() {
+  compose exec -T -e PGPASSWORD="$SENHA" db \
+    psql -h 127.0.0.1 -U app_backend -d postgres -tAq 2>&1 <<SQL | tr -d '\r' || true
+begin;
+select set_config('app.company_id', '$1', true), set_config('app.is_platform_admin', 'false', true);
+$2
+commit;
+SQL
+}
+
+como_postgres() {
+  compose exec -T db psql -U postgres -d postgres -tAq -c "$1" 2>&1 | tr -d '\r' || true
+}
+
+# 'recusado' se a saída contiver uma recusa do PostgreSQL; 'PASSOU' se a operação foi aceita.
+foi_recusado() {
+  case "$1" in
+    *'permission denied'*|*'denied'*|*'violates'*|*'append'*|*'não existe'*|*'does not exist'*) echo recusado ;;
+    *) echo PASSOU ;;
+  esac
+}
+
+verificar 'a aplicação liga-se como app_backend' 'app_backend' \
+  "$(como_backend 'select current_user' | tail -1 | tr -d '[:space:]')"
+
+# O schema `auth` é do GoTrue. Se o `app_backend` o alcançasse, o backend podia ler os dados de
+# autenticação de todos — e o espelho `app.users` deixava de ser a única fonte do papel.
+verificar 'o app_backend não alcança o schema auth do GoTrue' 'recusado' \
+  "$(foi_recusado "$(como_backend 'select count(*) from auth.users')")"
+
+# `audit_logs` é append-only (regra 11): nem a aplicação pode reescrever o histórico. Tem de ser com
+# contexto de empresa e sobre linhas que existem, senão não se está a testar a proteção.
+LINHAS_ACME="$(como_backend_na_empresa co_acme 'select count(*) from app.audit_logs;' | sed -n '2p' | tr -d '[:space:]')"
+verificar 'com contexto de empresa, a RLS mostra os registos dessa empresa' 'sim' \
+  "$([ "${LINHAS_ACME:-0}" -gt 0 ] 2>/dev/null && echo sim || echo nao)"
+
+verificar 'nem a aplicação pode alterar audit_logs' 'recusado' \
+  "$(foi_recusado "$(como_backend_na_empresa co_acme "update app.audit_logs set action = 'alterado' where company_id = 'co_acme';")")"
+verificar 'nem apagar de audit_logs' 'recusado' \
+  "$(foi_recusado "$(como_backend_na_empresa co_acme "delete from app.audit_logs where company_id = 'co_acme';")")"
+
+# Sem contexto de empresa na transação, a RLS não deixa ver dados de nenhuma.
+verificar 'sem contexto de empresa, a RLS não devolve perfis' '0' \
+  "$(como_backend 'select count(*) from app.profiles' | tail -1 | tr -d '[:space:]')"
+
+verificar 'o login ficou registado em audit_logs' 'sim' \
+  "$(como_postgres "select count(*) > 0 from app.audit_logs where action = 'auth.login'" | tail -1 | tr -d '[:space:]' | sed 's/^t$/sim/;s/^f$/nao/')"
+
+verificar 'nenhuma password nem token nos audit_logs' 'nao' \
+  "$(como_postgres "select count(*) > 0 from app.audit_logs where (to_jsonb(app.audit_logs.*)::text ~* '(password|secret|bearer |eyJ)')" | tail -1 | tr -d '[:space:]' | sed 's/^t$/sim/;s/^f$/nao/')"
+
+echo
+if [ "$FALHAS" -eq 0 ]; then
+  echo "$(verde 'A plataforma inteira responde como deve.')"
+else
+  echo "$(vermelho "$FALHAS bloco(s) de verificação falharam.")"
+fi
+[ "$FALHAS" -eq 0 ]

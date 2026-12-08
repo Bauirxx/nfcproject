@@ -15,8 +15,30 @@
 
 # Levanta um cluster novo numa pasta temporária, a escutar em 127.0.0.1 (o cliente `pg` do Node liga por
 # TCP). Define PG_URL e PG_DIR e apaga tudo à saída do script que o chamou.
+# Primeira porta livre a partir de `$1` (no máximo 50 acima). A porta fixa deixou de ser segura: com o
+# stack em Docker (ADR-0029) ou com um contentor de outro projeto a correr, a porta pode estar ocupada, e
+# o `pg_ctl` falhava com «could not start server» sem dizer porquê.
+#
+# O teste é uma tentativa de ligação por `/dev/tcp` (do bash, sem precisar de `nc` nem de `lsof`): se a
+# ligação for aceite, está alguém lá.
+pg_porta_livre() {
+  local porta="${1:-55432}" limite=$(( ${1:-55432} + 50 ))
+  while [ "$porta" -lt "$limite" ]; do
+    if ! (exec 3<>"/dev/tcp/127.0.0.1/$porta") 2>/dev/null; then
+      echo "$porta"
+      return 0
+    fi
+    porta=$((porta + 1))
+  done
+  echo "Nenhuma porta livre entre ${1:-55432} e $limite." >&2
+  return 1
+}
+
 pg_temporario_arrancar() {
-  local porta="${1:-55432}"
+  local pedida="${1:-55432}"
+  local porta
+  porta="$(pg_porta_livre "$pedida")" || return 1
+  [ "$porta" = "$pedida" ] || echo "  (a porta $pedida está ocupada; a usar a $porta)"
   # O PostgreSQL do Homebrew é keg-only: não está no PATH por omissão.
   local candidato
   for candidato in /opt/homebrew/opt/postgresql@17/bin /usr/local/opt/postgresql@17/bin; do
@@ -31,7 +53,11 @@ pg_temporario_arrancar() {
   trap "pg_temporario_parar" EXIT
   initdb -D "$PG_DIR/data" -U postgres --auth=trust -E UTF8 >"$PG_DIR/initdb.log" 2>&1
   pg_ctl -D "$PG_DIR/data" -o "-p $porta -k $PG_DIR -c listen_addresses=127.0.0.1" \
-    -l "$PG_DIR/pg.log" start >/dev/null
+    -l "$PG_DIR/pg.log" start >/dev/null || {
+    echo "O PostgreSQL temporário não arrancou na porta $porta. Log:" >&2
+    tail -20 "$PG_DIR/pg.log" >&2 2>/dev/null || true
+    return 1
+  }
   PG_URL="postgresql://postgres@127.0.0.1:$porta/postgres"
   export PG_URL PG_DIR
 }
