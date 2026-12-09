@@ -128,7 +128,7 @@ Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
 
 ## Alterações recentes
 
-- 2026-12-09: **Primeiro CI completo (PR #17): 9 de 11 jobs verdes à primeira, dois corrigidos.**
+- 2026-12-09: **Primeiro CI completo (PR #17): 8 de 10 jobs verdes à primeira, dois corrigidos.**
   - O `gh` foi instalado (`brew install gh`), o branch `testes-locais-e-pendencias` subiu e o **PR #17** abriu. É a primeira vez que os jobs `images`, `e2e` e «Base de dados» correm fora deste Mac — e os três passaram (imagens 3m41s, Playwright 1m29s, base de dados 52s). Confirma o que o stack local já indicava: os dois Dockerfiles compilam num runner limpo, os 54 cenários de Playwright passam contra o build com a CSP de produção, e os testes de integração correm no PostgreSQL do CI como `app_backend`.
   - **Falharam dois**, ambos por ficheiros das sessões do Docker (ADR-0029/0030/0031) que nunca tinham passado pelo CI:
   - **`Vulnerabilidades em dependências` — 5 CVEs transitivas, todas de desenvolvimento.** Quatro do `cross-spawn` (uma crítica, duas altas: injeção de comandos e de argumentos **no Windows**), via `eslint`; duas do `minimatch` (média + regressão de tempo quadrático da 11.0.0), via `typescript-eslint`. Nada disto chega ao `dist/server.cjs` nem ao bundle do browser, e o backend corre em Linux — mas o repositório também é trabalhado num PC Windows, por isso corrigiu-se em vez de se documentar como aceite. Dois `overrides` novos no `pnpm-workspace.yaml` (`cross-spawn@<7.1.1: 7.1.1`, e o do `minimatch` subiu de `11.0.1` para `11.0.10`, que também fecha a GHSA-3924-r96c-gp9w que só existe na 11.0.8/11.0.9 — o `osv-scanner` falha a qualquer severidade). Depois: `pnpm audit` «No known vulnerabilities found» e `osv-scanner` 2.7.1 «No issues found».
@@ -136,6 +136,7 @@ Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
   - **Exclusão nova no `.semgrep/nfc-business.yml`:** `apps/api/src/test/integration.ts` na regra da `service_role` (o helper da T-BE-16 cria contas em `auth.users`, o que a exige). Do **ficheiro exato, não da pasta `src/test/`** — qualquer outro teste que passe a usar a chave volta a disparar a regra. E verificou-se que não entra no publicado: o `esbuild.mjs` empacota de `src/main.ts` e `src/uploads/image-worker.ts`, e depois do build nem `testAccounts` nem `fakeStorage` aparecem no `dist/server.cjs`.
   - **Quarta exclusão da família `good_helmet_checks` no `ci.yml`:** `helmet_header_frame_guard`. As três irmãs já lá estavam; esta juntou-se quando o `frameguard: { action: 'deny' }` passou a ser explícito (por omissão o helmet punha `SAMEORIGIN`, que contradizia o `frame-ancestors 'none'` da CSP). Todas disparam por o cabeçalho **estar** configurado — são resultados «bons» que o ruleset marca como bloqueantes. A correção foi no `ci.yml`, onde as outras três estão, e não num `nosemgrep` no código.
   - **Verificado antes de subir, não depois:** Semgrep corrido na **imagem exata do CI por digest** (9 → 1 → 0 ocorrências), as duas configurações do nginx validadas com `nginx -t` dentro da imagem `nginx:1.29-alpine`, `pnpm -r typecheck` e `pnpm lint` limpos, e 676 testes a passar (213 api + 372 web + 91 shared).
+  - **Resultado:** commit `614fca5`, e o CI ficou **inteiramente verde — as 10 verificações a passar**, com o PR `MERGEABLE` e `CLEAN`. Primeira vez que o pipeline completo passa de ponta a ponta. O merge fica para o dono, porque é o merge que desencadeia o deploy.
 
 - 2026-12-09: **Desativar empresas (T-BE-21): `status` em `app.companies`, sem apagar e sem perder histórico.**
   - Lacuna funcional: o `platform_admin` conseguia criar e editar empresas, mas não podia desativá-las. Apagar não é uma opção — o `app.audit_logs` é append-only pelo privilégio e pelo gatilho (regra 11) e uma empresa com histórico ficaria preso. Suspender temporariamente, sim: migração `0009_company_status.sql` acrescenta a coluna `status` com default `active` (reversível). Semântica: `inactive` significa que nenhum membro entra, os cartões respondem com a mesma página neutra 404, e a empresa continua visível ao `platform_admin` para reativar. Dados preservados.
@@ -454,7 +455,7 @@ repetidas desde então (o stack em Docker e o gitleaks em contentor, que precisa
 - gitleaks 8.30.1 (em contentor): 8 ocorrências, **todas em ficheiros ignorados pelo Git** (`.docker/env` e `apps/web/dist/`); zero no que seria commitado.
 - `pnpm --filter @nfc-business/web test:e2e`: **54 execuções a passar** (27 testes × `desktop` e `mobile-360`), contra o build com a CSP de produção.
 - Builds: web com o orçamento do bundle (página pública ~77 KB gzip, abaixo de 100 KB) e api (`dist/server.cjs`, que arranca e responde em JSON).
-- CI no GitHub (**PR #17**, 2026-12-09): **9 de 11 verificações verdes à primeira**, com o `images`, o `e2e` e o passo de integração do job «Base de dados» a correrem fora deste Mac pela primeira vez — e a passarem. As duas que falharam (`Vulnerabilidades em dependências`, `Semgrep`) estão corrigidas; ver «Alterações recentes».
+- CI no GitHub (**PR #17**, 2026-12-09): **8 de 10 verificações verdes à primeira**, com o `images`, o `e2e` e o passo de integração do job «Base de dados» a correrem fora deste Mac pela primeira vez — e a passarem. As duas que falharam (`Vulnerabilidades em dependências`, `Semgrep`) estão corrigidas; ver «Alterações recentes».
 - A instabilidade sob carga dos `findBy*` está resolvida (`asyncUtilTimeout` de 5 s em `src/test/setup.ts`); três execuções seguidas do `pnpm test` da raiz, verdes.
 - `scripts/test-migrations.sh`: **44 verificações a passar** sobre **9 migrações** (aplicadas duas vezes num PostgreSQL 17 limpo, regra 3; inclui os sete cenários do espelho da 0006, os 14 privilégios da 0008 e as 8 do `status` da 0009, com mutação de controlo em cada bloco novo).
 - `scripts/test-integration.sh`: **45 dos 46 testes de integração a passar** contra um PostgreSQL 17 temporário local, com a aplicação ligada como `app_backend` — RLS, isolamento entre empresas (oito tabelas, membros, empresas, uploads), cartões, perfis, envio de contacto, painel e a máquina de estados dos uploads. Sem `.env` e sem segredos; corre também no job «Base de dados» do CI.
@@ -490,7 +491,7 @@ quatro consultas diretas ao Supabase real (coluna `status`, política `companies
 **PR #17** está aberto: https://github.com/Bauirxx/nfcproject/pull/17. Inclui a T-BE-17 em diante.
 O `origin/main` continua intocado em `4d408f7`.
 
-**Estado do CI no PR #17.** À primeira passagem, **9 de 11 verificações verdes**, incluindo as três que
+**Estado do CI no PR #17.** À primeira passagem, **8 de 10 verificações verdes**, incluindo as três que
 nunca tinham corrido fora deste Mac (`images` 3m41s, `e2e` 1m29s, «Base de dados» 52s). Falharam duas,
 `Vulnerabilidades em dependências` (5 CVEs transitivas de desenvolvimento) e `Semgrep` (9 ocorrências),
 ambas por ficheiros das sessões do Docker. **Corrigidas as duas** — ver «Alterações recentes» para o
@@ -498,13 +499,19 @@ detalhe de cada ocorrência e da sua justificação. Ficheiros tocados: `pnpm-wo
 `pnpm-lock.yaml`, `.semgrep/nfc-business.yml`, `.github/workflows/ci.yml`, `scripts/docker/verificar.mjs`,
 `docker/web-nginx.conf`, `docker/supabase-gateway.conf`, `apps/api/src/uploads/object-store.ts`.
 
+**CI inteiramente verde** no commit `614fca5`: as **10 verificações a passar**, zero falhas,
+`mergeable: MERGEABLE` e `mergeStateStatus: CLEAN`. É a primeira vez que o pipeline completo passa.
+
 **O que falta:**
-1. **Confirmar o CI verde** no PR #17 depois deste commit de correções
-   (`gh pr checks 17`). As duas que falhavam estão verificadas em local, incluindo o Semgrep na imagem
-   exata do CI por digest, mas só o CI confirma.
-2. **O merge é do dono.** É o merge que desencadeia o deploy no Render; nada aqui o faz.
-3. **Depois do deploy**, correr `scripts/check-production.sh` (critério 1 da T-BE-13) e confirmar o
+1. **O merge é do dono, e é o passo seguinte.** É o merge que desencadeia o deploy no Render; nada
+   aqui o faz. O PR está pronto: https://github.com/Bauirxx/nfcproject/pull/17
+2. **Depois do deploy**, correr `scripts/check-production.sh` (critério 1 da T-BE-13) e confirmar o
    `TRUST_PROXY_HOPS=2` nos logs (T-BE-05).
+3. **Atenção à ordem no deploy:** as migrações 0005–0009 já estão em produção e o código ainda não. A
+   partir do merge, o `SessionService` passa a ler o papel e a empresa de `app.users` (fase B do
+   ADR-0027) e a negar sessão a membros de empresa `inactive`. A base de dados de produção tem **zero
+   empresas** e **uma conta** (o `platform_admin` do dono), cuja linha no espelho está verificada —
+   por isso não há efeito nenhum à partida, mas é o primeiro deploy em que o login depende do espelho.
 
 **Nota sobre a ordem**: as migrações já estão em produção e o código ainda não. Isto é a ordem segura
 (a 0009 sozinha não muda comportamento nenhum, porque é o `SessionService` que lê o `status`). Quando o
