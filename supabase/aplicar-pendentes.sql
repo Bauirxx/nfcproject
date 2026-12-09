@@ -1,13 +1,14 @@
 -- NFC Business: migrações pendentes, por ordem, num único colar.
--- Gerado para a sessão de 2026-12-04. Procedimento em docs/deploy.md, secções 4 e 7.
+-- Atualizado em 2026-12-09 para incluir a fase B do ADR-0027 (migração 0007) e a 0008, que repõe os
+-- privilégios mínimos do app_backend. Procedimento em docs/deploy.md, secções 4 e 7.
 --
 -- COMO APLICAR
 --   1. Supabase > SQL Editor > New query.
 --   2. Colar este ficheiro inteiro e carregar em Run.
---   3. LER O RELATÓRIO no fim. Cada linha é uma conta que precisa de uma decisão sua
+--   3. LER O RELATÓRIO no fim da 0006. Cada linha é uma conta que precisa de uma decisão sua
 --      (docs/deploy.md, secção 7, ponto 2). Vazio é o ideal.
 --
--- Pode correr-se mais do que uma vez: as três migrações são idempotentes, e isso é verificado por
+-- Pode correr-se mais do que uma vez: as cinco migrações são idempotentes, e isso é verificado por
 -- `scripts/test-migrations.sh` a cada push (job «Base de dados» do CI).
 --
 -- O QUE CADA UMA FAZ
@@ -16,7 +17,19 @@
 --         `authenticated` — o contrário da regra 3. Reaplicar troca-as pelas restritas a `app_backend`.
 --   0005  Acrescenta `member.mfa_reset` à lista fechada de `app.audit_logs`. SEM ISTO a reposição do
 --         MFA falha ao registar a auditoria e fica sem rasto.
---   0006  Alinha `app.users` com o papel e a empresa do Supabase Auth. Não muda comportamento.
+--   0006  Alinha `app.users` com o papel e a empresa do Supabase Auth (ADR-0027, fase A). Não muda
+--         comportamento. Mostra um relatório no fim; se houver linhas, cada uma precisa de uma decisão sua.
+--   0007  Acrescenta a política `users_self_read` em `app.users` (ADR-0027, fase B). Sozinha não muda
+--         comportamento nenhum — mas uma vez aplicada E o backend com o código da fase B em produção, o
+--         papel e a empresa da sessão passam a sair de `app.users` em vez do `app_metadata`.
+--   0008  Repõe os privilégios mínimos do `app_backend`: `audit_logs` só select+insert (regra 11),
+--         `public_cards`/`public_profiles` só leitura, `uploads` sem delete, `email_suppressions` sem
+--         update. Rede de segurança: a 0001 faz um `grant` amplo que as 0002/0003 restringem, e esta
+--         migração é a que mantém o estado correto se a 0001 for reaplicada sozinha.
+--
+-- ORDEM IMPORTANTE: aplique este SQL ANTES de o pull request da fase B entrar em `main`. O backend
+-- da fase B precisa da política `users_self_read` para ler a linha do próprio utilizador na resolução
+-- da sessão; sem ela, cada login é recusado com `invalid_credentials` apesar da palavra-passe estar certa.
 --
 -- Se alguma coisa falhar, nada fica a meio: cada bloco é uma transação do SQL Editor.
 
@@ -289,3 +302,75 @@ where u.email is not null
         and a.company_id is null)
   )
 order by 1;
+-- ============================================================================
+-- 0007_app_users_fonte_do_papel.sql
+-- ============================================================================
+
+-- NFC Business: migração 0007 (fase B do ADR-0027 — o papel e a empresa passam a sair de `app.users`).
+-- Aplicar no Supabase: SQL Editor -> colar -> Run (depois da 0006). Pode correr-se mais do que uma vez.
+--
+-- Fase A (migração 0006) alinhou `app.users` com o `app_metadata`: todas as contas que podem iniciar sessão
+-- têm agora linha aqui, e o relatório indica as que precisam de decisão humana. Enquanto esse relatório não
+-- vier vazio ou resolvido, NÃO aplicar esta migração: ela ativa o canal pelo qual o backend lê o papel, e
+-- uma conta sem linha fica sem sessão.
+--
+-- O que esta migração acrescenta é UMA política de auto-leitura em `app.users` que deixa o backend ler a
+-- linha do próprio utilizador antes de saber a que empresa pertence — é isso que torna possível trocar a
+-- fonte do papel para o espelho. O `app.user_id` da sessão é definido na transação pelo `DatabaseService`
+-- (`set_config('app.user_id', $1, true)`) a partir do `sub` do token já validado pelo Supabase.
+--
+-- NÃO há mudanças de schema nem novas tabelas. A política `users_rw` existente continua a permitir ler os
+-- restantes membros da própria empresa; a política nova é SELECT-only e só devolve a linha do próprio.
+-- Como as políticas RLS são permissivas por omissão, a visibilidade total é a UNIÃO das duas.
+--
+-- A policy é recriada (`drop policy if exists`) para esta migração se poder correr mais do que uma vez.
+
+drop policy if exists users_self_read on app.users;
+create policy users_self_read on app.users for select to app_backend
+  using (id = nullif(current_setting('app.user_id', true), '')::uuid);
+
+-- ============================================================================
+-- 0008_privilegios_do_app_backend.sql
+-- ============================================================================
+
+-- NFC Business: migração 0008 (repor privilégios mínimos do `app_backend`, regras 3 e 11).
+-- Aplicar no Supabase: SQL Editor -> colar -> Run (depois da 0007). Pode correr-se mais do que uma vez.
+--
+-- PORQUÊ ESTA MIGRAÇÃO:
+--
+-- A 0001 contém `grant select, insert, update, delete on all tables in schema app to app_backend`,
+-- para que a aplicação consiga ler e escrever logo após criar as tabelas iniciais. As migrações 0002
+-- e 0003 depois **revogam** alguns desses privilégios, para:
+--   * `audit_logs` ser append-only (regra 11): só select+insert, sem update/delete/truncate;
+--   * as vistas `public_cards` e `public_profiles` serem só de leitura;
+--   * `email_suppressions` não aceitar update nem truncate;
+--   * `uploads` não aceitar delete nem truncate (a quarentena limpa-se pelo Storage).
+--
+-- O problema: **reaplicar a 0001 sem reaplicar a 0002/0003 anula os revokes**. Foi o que aconteceu a
+-- 2026-12-09 quando `aplicar-pendentes.sql` incluiu a 0001 corrigida mas não as seguintes.
+--
+-- Esta migração centraliza o estado correto. É idempotente (os `revoke` falham silenciosamente se o
+-- privilégio já não existir, os `grant` idem se já existir), e serve de rede de segurança: a seguir
+-- a ela, o estado é sempre o correto. O `test-migrations.sh` exercita-a (secção 10).
+
+-- 1. `audit_logs` — append-only (regra 11). Só select e insert.
+revoke update, delete, truncate on app.audit_logs from app_backend;
+grant  select, insert            on app.audit_logs to   app_backend;
+
+-- 2. Vistas públicas — só leitura.
+revoke insert, update, delete, truncate on app.public_profiles, app.public_cards from app_backend;
+grant  select                            on app.public_profiles, app.public_cards to   app_backend;
+
+-- 3. `email_suppressions` — select, insert e delete (cancelamento pode voltar atrás). Sem update nem truncate.
+revoke update, truncate on app.email_suppressions from app_backend;
+grant  select, insert, delete on app.email_suppressions to app_backend;
+
+-- 4. `uploads` — select, insert, update (muda o status). Delete nunca pela aplicação (ADR-0018).
+revoke delete, truncate on app.uploads from app_backend;
+grant  select, insert, update on app.uploads to app_backend;
+
+-- 5. A função de anonimização corre com os privilégios do dono (SECURITY DEFINER) e nunca é chamada pela
+--    aplicação: só pelo pg_cron. Garantir que o app_backend não a pode invocar.
+revoke all on function app.anonymize_old_contact_shares() from public, anon, authenticated, app_backend;
+
+

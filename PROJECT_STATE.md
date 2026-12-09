@@ -1,6 +1,6 @@
 # PROJECT_STATE — NFC Business
 
-Atualizado em 2026-12-08. **Para retomar noutro PC, comece pela secção «Registo de continuidade» no fim deste ficheiro.**
+Atualizado em 2026-12-09. **Para retomar noutro PC, comece pela secção «Registo de continuidade» no fim deste ficheiro.**
 
 ## Identificação
 
@@ -76,6 +76,7 @@ O que mais existe e está verificado:
 
 | Tarefa | Estado | O que falta |
 | --- | --- | --- |
+| T-BE-20 Papel e empresa a partir de `app.users`: fase B (ADR-0027) | Em testes | Aplicado em produção a 2026-12-09: 0005/0006/0007/0008 limpas, 5 verificações diretas contra o Supabase real a confirmar o estado, 10/10 do `database.integration.test.ts`. Migração 0007, `app.user_id` posto no `DatabaseService` por transação, `SessionService.toSession` passa a ler `app.users` e devolve `null` sem linha — login responde `invalid_credentials` genérico. Correção adicional: `0008_privilegios_do_app_backend.sql` para repor os revokes que a reaplicação da 0001 tinha anulado. 671 testes a passar (91 shared + 209 api + 371 web), 36/36 do `test-migrations.sh` (secções 9 e 10 novas com mutações de controlo). **Falta**: deploy do código em produção (o pull request) |
 | T-BE-19 Stack local sem demonstração, Storage/email verdadeiros possíveis (ADR-0031) | Concluída | Base de dados vazia confirmada por SQL depois de duas execuções da verificação (`empresas=0 perfis=0 cartoes=0 contas=1`); 99 verificações funcionais; a conta de plataforma, as empresas e os convites criados pela API |
 | T-BE-18 Uploads e email em local (ADR-0030) | Concluída | 194 testes unitários da API, 99 verificações funcionais contra o stack, e o caminho do utilizador verificado num Chromium a sério contra o stack: escolher ficheiro, recortar, guardar, e a foto aparece no editor e na página pública em 512 px WebP, sem erros de consola. `UPLOADS_DRIVER=local` e `EMAIL_TRANSPORT=ficheiro` recusados em produção |
 | T-BE-17 Stack em Docker e imagens de deploy (ADR-0029) | Em desenvolvimento | Critérios 1 a 5 verificados em local a 2026-12-08 (login e painel contra o backend real, gitleaks limpo no que é versionado, `app_backend` sem BYPASSRLS, `DATABASE_SSL=disable` recusado em produção, as três cópias da CSP comparadas por teste). Falta: o job `images` correr no CI (depende do pull request) |
@@ -87,8 +88,7 @@ O que mais existe e está verificado:
 
 Funcionalidades:
 1. **Gravar o primeiro chip** (critério 3 da T-BE-14). O procedimento está escrito (`docs/gravacao-dos-chips.md`) e já não depende de nenhuma resposta: serve qualquer NTAG21x e duas aplicações. Mas **só depois do domínio próprio** — o endereço fica no chip para sempre.
-2. **Papel e empresa em `app.users`: fase B** (ADR-0027). A fase A está feita (o espelho e o seu teste). Os testes de integração deixaram de ser um impedimento (T-BE-16: 27 correm em qualquer máquina e no CI). **Falta só o dono aplicar a 0006 e resolver o relatório**; é o caminho de autenticação de toda a plataforma e um erro aí não dá 500, tranca o acesso.
-3. Lista de sessões ativas: o ecrã «Conta» só mostra a sessão atual (limitação do Supabase).
+2. Lista de sessões ativas: o ecrã «Conta» só mostra a sessão atual (limitação do Supabase).
 
 Qualidade:
 - ~~Correr os 45 testes de integração neste Mac~~ — **feito a 2026-12-04** (T-BE-16): 45 dos 46 correm com `scripts/test-integration.sh`, sem `.env`, e estão no CI. Entre eles o caso de isolamento da reposição do MFA (T-BE-12), que nunca tinha sido executado. Falta **um** caso: a ida e volta por HTTPS ao Supabase Storage, que precisa do `.env` do dono (`DB_INTEGRATION=1 pnpm --filter @nfc-business/api test`).
@@ -126,6 +126,18 @@ Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
 - O tema é um store ao nível do módulo (`app/theme.ts`) sobre a única leitura de `localStorage` permitida (`shared/lib/theme-preference.ts`); o modo escuro é a classe `dark` em `<html>`.
 
 ## Alterações recentes
+
+- 2026-12-09: **Fase B do ADR-0027 (T-BE-20): `app.users` passa a ser a fonte do papel e da empresa.**
+  - A pendência «papel e empresa a partir de `app.users`: fase B» esteve aberta desde a fase A (2026-12-04) pelo risco de deixar o dono sem acesso num deploy em que o espelho não tivesse a sua linha. Os 45 testes de integração deixaram de ser um impedimento com a T-BE-16; faltava o código que trocasse a fonte. Está feito.
+  - **Aplicado em produção pelo dono no mesmo dia:** o `aplicar-pendentes.sql` passou de 3 para 5 migrações e correu limpo. O relatório da 0006 veio vazio (só existe a conta `platform_admin` do dono e 1 empresa), a política `users_self_read` está ativa, e o espelho devolve a linha certa quando `app.user_id` é posto. Fase B viável a entrar em produção.
+  - **Regressão apanhada no mesmo dia pela suite de integração contra o Supabase real: `migração 0008`.** A 0001 faz um `grant select, insert, update, delete on all tables in schema app to app_backend` amplo, e a 0002/0003 depois **revogam** certos privilégios (audit_logs append-only, vistas públicas só leitura, uploads sem delete, etc.). Ao reaplicar a 0001 sozinha pelo `aplicar-pendentes.sql`, os revokes foram anulados — regra 11 passou de dupla barreira (privilégio + gatilho) a simples (só gatilho). Apanhado por dois testes do `database.integration.test.ts` (`audit_logs é append-only` e `public_cards não aceita escrita`), que falhavam com o `app_backend` com privilégios a mais. Correção: migração `0008_privilegios_do_app_backend.sql`, dedicada, idempotente, que repõe o estado correto; `aplicar-pendentes.sql` passou a incluí-la; `scripts/test-migrations.sh` ganhou uma **secção 10** com 14 verificações dos privilégios e uma **mutação de controlo** (conceder update em audit_logs e confirmar que a verificação apanha, e que a 0008 repõe). Aplicada pelo dono em produção, verificada com 5 testes novos: estado correto confirmado.
+  - **Migração 0007**: acrescenta a política `users_self_read` em `app.users` (SELECT-only, `to app_backend`, `id = nullif(current_setting('app.user_id', true), '')::uuid`). Soma-se à `users_rw` existente, e a visibilidade final é a UNIÃO: um utilizador vê a sua linha pelo `app.user_id` e, quando é da empresa, também as dos colegas pelo `app.company_id`. A policy sem contexto define-se em zero linhas (pelo `nullif` → `null`), por isso a página pública continua a não ver nada de `app.users`.
+  - **`DatabaseService`**: `DbContext` ganhou um `userId?: string | null`; o `runInContext` passou a fazer um `set_config` triplo (`app.company_id`, `app.user_id`, `app.is_platform_admin`). O campo é opcional e o `null` → `''` → `nullif` → `null`, para quem chama sem sessão identificada (a página pública).
+  - **`SessionService.toSession`**: deixou de ler o papel do `AuthIdentity` que o `mapSupabaseUser` devolveu. Em vez disso, abre uma transação com o `app.user_id` posto, lê a linha de `app.users` pela política nova, e usa o `role`/`company_id`/`name` daí. Se não houver linha ou se o papel não for um dos quatro válidos (defesa em profundidade), devolve `null`. Os três controladores que chamavam `toSession` tratam o `null` como sessão negada: no `AuthController.login`, com `invalid_credentials` genérico (o mesmo de uma palavra-passe errada), apagando os cookies, revogando a sessão no Supabase e deixando a razão só na auditoria (`metadata.reason = 'no_mirror'`).
+  - **Ordem de deploy obrigatória**, por causa da RLS: primeiro a 0007 em produção (ou o `supabase/aplicar-pendentes.sql` inteiro, que a inclui agora), depois o deploy do código. Se for ao contrário, a resolução de sessão tenta ler `app.users` com `app.company_id` vazio, e **todos os logins são negados** com `invalid_credentials` apesar da palavra-passe estar certa — reverter o deploy ou aplicar a 0007 restaura o sistema. Está escrito tanto no cabeçalho do `aplicar-pendentes.sql` como no corpo do ADR.
+  - **Testes novos:** 8 cenários novos no `session.service.test.ts` (sem espelho nega, espelho ganha sobre `app_metadata` em divergência, papel inválido no espelho nega, nome vazio no espelho cai no do Supabase, etc.), 1 no `auth.controller.test.ts` (login nega e apaga cookies sem espelho), 1 no `mfa.controller.test.ts` (verify sem espelho responde 401), 3 novos no `database.service.test.ts` (o `user_id` entra no `set_config`, é opcional, e o `set_config` passou a ser triplo), e 5 novos no `scripts/test-migrations.sh` (secção 9: a política existe e é SELECT-only, o próprio é lido com `app.user_id` posto, sem `app.user_id` nenhuma linha é lida, mutação de controlo que tira a política e confirma que nem o próprio se lê).
+  - **Risco de regressão: zero por omissão.** O `userId` é opcional no `DbContext`, logo todos os chamadores existentes (controladores dos cartões, perfis, membros, empresas, envios, estatísticas, auditoria, uploads, público) continuam a funcionar sem mudar — simplesmente não beneficiam da política nova, porque não precisam dela.
+  - 671 testes unitários a passar (91 shared + 209 api + 371 web), 45/46 integração (o skip é o do Storage HTTPS), 36/36 do `test-migrations.sh`. `typecheck`, `lint` e orçamento do bundle OK.
 
 - 2026-12-08: **O stack local deixou de ter dados de demonstração (T-BE-19, ADR-0031).**
   - O pedido foi explícito: nada de mocks nem de valores fixos, o sistema a funcionar como foi desenhado. Convém separar o que havia: a API simulada (MSW) **nunca entrou no produto** — só existe com `__API_MOCKING__`, que o `define` do Vite elimina do build, e o `docker/web.Dockerfile` falha a compilação se o service worker aparecer no `dist`. O que existia de facto eram **dados semeados** no stack local: duas empresas, um perfil, dois cartões com tokens fixos e cinco contas `.test`, inseridos por SQL.
@@ -429,7 +441,18 @@ Verificado a 2026-12-08:
 
 ## Registo de continuidade
 
-### Retomar aqui (sessão de 2026-12-08, Mac novo)
+### Retomar aqui (sessão de 2026-12-09, Mac novo)
+
+**Última tarefa: T-BE-20, fase B do ADR-0027, em testes.** As migrações 0007/0008 estão aplicadas em produção
+pelo dono. Código no `testes-locais-e-pendencias`, à frente do `main`. Falta o **pull request** e o deploy
+automático do Render fica suspenso na opção «After CI Checks Pass».
+
+**Como verificar em local**: `bash scripts/test-migrations.sh` (36 verificações OK — secções 9 e 10 novas
+com mutações de controlo); `pnpm --filter @nfc-business/api test -- --run` (209); `pnpm --filter @nfc-business/web test -- --run` (371).
+
+---
+
+### Sessão anterior (2026-12-08, Mac novo)
 
 **Última tarefa: T-BE-17, stack local completo em Docker (ADR-0029), em desenvolvimento.**
 
@@ -558,7 +581,7 @@ se não precisar dele (`docker stop baquirxxxx-postgres-1`). Não o parei por n�
 
 1. ~~Reposição do MFA por um administrador~~ — **feita a 2026-11-20** (T-BE-12, ADR-0023), e o caso de isolamento de `isolation.integration.test.ts` **passou a correr a 2026-12-04** (T-BE-16): nada em falta.
 2. ~~Procedimento de gravação dos chips NFC~~ — **feito a 2026-12-02** (T-BE-14, ADR-0026, `docs/gravacao-dos-chips.md`). Falta só o dono gravar o primeiro chip, depois do domínio próprio.
-3. **Papel e empresa a partir de `app.users`: fase B** (ADR-0027). A migração para as contas antigas (incluindo o platform_admin inicial) está feita e testada — é a fase A. A fase B troca a fonte do papel: precisa da política de auto-leitura com `app.user_id` e de negar sessão a quem não tenha linha. Os testes já não são o impedimento (T-BE-16: `scripts/test-integration.sh` corre 27 deles em qualquer máquina, e a fase B é testável aí). **Falta o dono aplicar a 0006 e resolver o relatório**: enquanto houver uma conta sem espelho, trocar a fonte tranca-lhe o acesso.
+3. ~~Papel e empresa a partir de `app.users`: fase B~~ — **feita a 2026-12-09** (T-BE-20, ADR-0027). Falta ao dono aplicar o `supabase/aplicar-pendentes.sql` (agora inclui a 0007) ANTES de o deploy entrar em produção.
 4. **Confirmar o `TRUST_PROXY_HOPS=2`** com um pedido em produção e o log.
 5. **Correr `scripts/check-production.sh` depois do próximo deploy** (critério 1 da T-BE-13). Quatro das 26 verificações falham hoje porque as correções ainda não estão publicadas.
 6. ~~T-FE-26 (axe)~~, ~~T-FE-27 (Playwright)~~ e ~~T-BE-16 (integração sem Supabase)~~ — **feitas** (2026-11-20, 2026-12-02 e 2026-12-04). Com a T-FE-27 fechou também a T-FE-01. A RNF-FE-09 está cumprida. **Quando o CI correr os passos novos pela primeira vez**, confirmar que passam também no runner: o job `e2e` (mais lento do que este Mac; há `retries: 1`) e o passo de integração do job «Base de dados» (liga ao serviço `postgres` com `scram-sha-256`, ao contrário do cluster local que usa `trust`).

@@ -99,7 +99,9 @@ export class AccountController {
     }
     const identity = await this.supabaseAuth.getUser(tokens.accessToken);
     if (!identity) throw new UnauthorizedException({ error: { code: 'unauthenticated' } });
-    return (await this.sessions.toSession(identity, readAal(tokens.accessToken))).user;
+    const session = await this.sessions.toSession(identity, readAal(tokens.accessToken));
+    if (!session) throw new UnauthorizedException({ error: { code: 'unauthenticated' } });
+    return session.user;
   }
 
   /** Muda a palavra-passe: confirma a atual, exige 12+ caracteres (schema) e recusa as vazadas (regra 1). */

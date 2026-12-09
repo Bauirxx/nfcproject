@@ -22,7 +22,7 @@ function fakePool(failOn?: string) {
 describe('runInContext', () => {
   it('define o contexto da sessão dentro da transação e faz commit', async () => {
     const { pool, calls, release } = fakePool();
-    const result = await runInContext(pool, { companyId: 'c_acme', isPlatformAdmin: false }, async (db) => {
+    const result = await runInContext(pool, { companyId: 'c_acme', userId: 'u1', isPlatformAdmin: false }, async (db) => {
       await db.query('select 1');
       return 'ok';
     });
@@ -31,26 +31,40 @@ describe('runInContext', () => {
     expect(calls.map((call) => call.text.split(' ')[0])).toEqual(['begin', 'select', 'select', 'commit']);
     // `true` no terceiro argumento: o valor é local à transação e não passa para o próximo pedido.
     expect(calls[1]?.text).toContain("set_config('app.company_id', $1, true)");
-    expect(calls[1]?.values).toEqual(['c_acme', 'false']);
+    expect(calls[1]?.text).toContain("set_config('app.user_id', $2, true)");
+    expect(calls[1]?.text).toContain("set_config('app.is_platform_admin', $3, true)");
+    expect(calls[1]?.values).toEqual(['c_acme', 'u1', 'false']);
     expect(release).toHaveBeenCalledWith();
   });
 
   it('sem empresa usa um valor vazio que não corresponde a nenhuma linha', async () => {
     const { pool, calls } = fakePool();
     await runInContext(pool, { companyId: null, isPlatformAdmin: false }, async () => undefined);
-    expect(calls[1]?.values).toEqual(['', 'false']);
+    expect(calls[1]?.values).toEqual(['', '', 'false']);
   });
 
   it('marca o administrador da plataforma', async () => {
     const { pool, calls } = fakePool();
     await runInContext(pool, { companyId: null, isPlatformAdmin: true }, async () => undefined);
-    expect(calls[1]?.values).toEqual(['', 'true']);
+    expect(calls[1]?.values).toEqual(['', '', 'true']);
+  });
+
+  it('o app.user_id (ADR-0027) é opcional: omitido fica vazio, para a página pública', async () => {
+    const { pool, calls } = fakePool();
+    await runInContext(pool, { companyId: null, userId: null, isPlatformAdmin: false }, async () => undefined);
+    expect(calls[1]?.values).toEqual(['', '', 'false']);
+  });
+
+  it('passa o user_id quando dado, para a política users_self_read (ADR-0027)', async () => {
+    const { pool, calls } = fakePool();
+    await runInContext(pool, { companyId: 'c_acme', userId: 'u1', isPlatformAdmin: false }, async () => undefined);
+    expect(calls[1]?.values).toEqual(['c_acme', 'u1', 'false']);
   });
 
   it('faz rollback e propaga o erro do trabalho', async () => {
     const { pool, calls, release } = fakePool('insert');
     await expect(
-      runInContext(pool, { companyId: 'c_acme', isPlatformAdmin: false }, async (db) => {
+      runInContext(pool, { companyId: 'c_acme', userId: 'u1', isPlatformAdmin: false }, async (db) => {
         await db.query('insert into app.cards values (1)');
       }),
     ).rejects.toThrow('falhou');

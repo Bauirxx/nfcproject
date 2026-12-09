@@ -42,7 +42,7 @@ function fakeRes() {
 
 function controllerWith(options: {
   signIn?: () => Promise<SignInResult | null>;
-  toSession?: () => Promise<ResolvedSession>;
+  toSession?: () => Promise<ResolvedSession | null>;
   getUser?: () => Promise<SessionUser | null>;
   refresh?: () => Promise<SignInResult | null>;
   resetPassword?: () => Promise<AuthIdentity | null>;
@@ -59,7 +59,8 @@ function controllerWith(options: {
     getUser: options.getUser ?? (async () => null),
     toSession:
       options.toSession ??
-      (async () => ({ user, aal: 'aal1', mfaPending: false, mfaSetupRequired: true }) satisfies ResolvedSession),
+      (async () =>
+        ({ user, aal: 'aal1', mfaPending: false, mfaSetupRequired: true }) satisfies ResolvedSession),
   } as unknown as SessionService;
   const csrf = new CsrfService(env);
   const audit = { record: vi.fn(async () => undefined) } as unknown as AuditService;
@@ -94,6 +95,22 @@ describe('AuthController', () => {
       UnauthorizedException,
     );
     expect(res.cookie).not.toHaveBeenCalled();
+  });
+
+  it('sem espelho em app.users, o login apaga os cookies e responde 401 genérico (ADR-0027 fase B)', async () => {
+    const { controller, supabase, audit } = controllerWith({
+      signIn: async () => ({ accessToken: 'a.b.c', refreshToken: 'r', identity }),
+      toSession: async () => null,
+    });
+    const res = fakeRes();
+    await expect(
+      controller.login({ email: 'arsenio@exemplo.test', password: 'x' }, res, req()),
+    ).rejects.toMatchObject({ response: { error: { code: 'invalid_credentials' } } });
+    expect(res.clearCookie).toHaveBeenCalledTimes(2);
+    expect(supabase.revoke).toHaveBeenCalledWith({ accessToken: 'a.b.c', refreshToken: 'r' });
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'auth.login_failed', metadata: { reason: 'no_mirror' } }),
+    );
   });
 
   it('regista o login falhado na auditoria só com o email tentado', async () => {

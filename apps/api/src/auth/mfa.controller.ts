@@ -83,6 +83,7 @@ export class MfaController {
     if (!result) throw new UnprocessableEntityException({ error: { code: 'invalid_code' } });
     setSessionCookies(res, result.accessToken, result.refreshToken, this.secure);
     const session = await this.sessions.toSession(result.identity, readAal(result.accessToken));
+    if (!session) throw new UnauthorizedException({ error: { code: 'unauthenticated' } });
     await this.audit.record({ action: 'auth.mfa_enabled', actor: actorOf(session.user) });
     return { user: session.user };
   }
@@ -115,6 +116,7 @@ export class MfaController {
     }
     setSessionCookies(res, result.accessToken, result.refreshToken, this.secure);
     const session = await this.sessions.toSession(result.identity, readAal(result.accessToken));
+    if (!session) throw new UnauthorizedException({ error: { code: 'unauthenticated' } });
     await this.audit.record({ action: 'auth.login', actor: actorOf(session.user), metadata: { mfa: true } });
     return { user: session.user };
   }

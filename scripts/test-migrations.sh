@@ -162,6 +162,74 @@ check 'o espelho ficou igual' \
   "$BEFORE"
 
 echo
+echo '9. Fase B do ADR-0027 (migração 0007): auto-leitura de app.users por app.user_id'
+# As verificações têm de correr como `app_backend`, o papel que a aplicação usa: só esse papel passa pela
+# RLS (regra 3). Com o superutilizador, a RLS é ignorada e o teste passaria sem provar nada.
+if [[ "$URL" =~ ^(postgres(ql)?://)([^/@]*@)?(.*)$ ]]; then
+  BACKEND_URL="${BASH_REMATCH[1]}app_backend:${PG_BACKEND_PASSWORD}@${BASH_REMATCH[4]}"
+else
+  echo "Não consegui reescrever o utilizador em $URL para o teste da fase B." >&2
+  FAIL=$((FAIL + 1))
+  BACKEND_URL="$URL"
+fi
+backend_sql() { psql "$BACKEND_URL" -v ON_ERROR_STOP=1 -tAq -c "$1"; }
+
+check 'a política users_self_read existe e é SELECT-only' \
+  "$(sql "select cmd from pg_policies where schemaname = 'app' and policyname = 'users_self_read'")" \
+  'SELECT'
+check 'current_user dos testes da fase B' "$(backend_sql 'select current_user')" 'app_backend'
+
+# No contexto do próprio (user_id posto, sem company_id): só a própria linha é visível.
+VISIBLE_SELF="$(backend_sql "
+  begin;
+  select set_config('app.user_id', '00000000-0000-0000-0000-00000000ee01', true);
+  select coalesce(string_agg(id::text, ','), '-') from app.users;
+  commit;" | tail -1)"
+check 'app.user_id posto: só a própria linha é lida (ADR-0027)' \
+  "$VISIBLE_SELF" '00000000-0000-0000-0000-00000000ee01'
+
+# Sem contexto nenhum (user_id vazio → nullif → null), zero linhas.
+VISIBLE_NONE="$(backend_sql 'select count(*) from app.users')"
+check 'sem app.user_id posto, nenhuma linha é lida' "$VISIBLE_NONE" '0'
+
+# Mutação: tirar a política faz o primeiro caso falhar — garante que é esta política que decide.
+psql "$URL" -v ON_ERROR_STOP=1 -q -c 'drop policy if exists users_self_read on app.users' >/dev/null
+VISIBLE_SELF_NOPOL="$(backend_sql "
+  begin;
+  select set_config('app.user_id', '00000000-0000-0000-0000-00000000ee01', true);
+  select coalesce(string_agg(id::text, ','), '-') from app.users;
+  commit;" | tail -1)"
+check 'sem a política, nem o próprio se lê (mutação de controlo)' "$VISIBLE_SELF_NOPOL" '-'
+# Reaplica a 0007 (as migrações são idempotentes).
+run "$MIGRATIONS/0007_app_users_fonte_do_papel.sql" >/dev/null
+
+echo
+echo '10. Privilégios finais do app_backend (regras 3 e 11; migração 0008)'
+priv_of() { sql "select has_table_privilege('app_backend', 'app.$1', '$2')"; }
+# 10.1 `audit_logs` só select+insert (regra 11 append-only).
+check 'audit_logs select'          "$(priv_of audit_logs select)"            't'
+check 'audit_logs insert'          "$(priv_of audit_logs insert)"            't'
+check 'audit_logs sem update'      "$(priv_of audit_logs update)"            'f'
+check 'audit_logs sem delete'      "$(priv_of audit_logs delete)"            'f'
+# 10.2 As vistas públicas são só de leitura.
+check 'public_cards select'        "$(priv_of public_cards select)"          't'
+check 'public_cards sem insert'    "$(priv_of public_cards insert)"          'f'
+check 'public_cards sem update'    "$(priv_of public_cards update)"          'f'
+check 'public_cards sem delete'    "$(priv_of public_cards delete)"          'f'
+check 'public_profiles select'     "$(priv_of public_profiles select)"       't'
+check 'public_profiles sem insert' "$(priv_of public_profiles insert)"       'f'
+# 10.3 `uploads` sem delete (ADR-0018).
+check 'uploads sem delete'         "$(priv_of uploads delete)"               'f'
+# 10.4 `email_suppressions` sem update.
+check 'email_suppressions sem update' "$(priv_of email_suppressions update)" 'f'
+# 10.5 Mutação de controlo: conceder update em audit_logs e confirmar que a verificação apanha.
+psql "$URL" -v ON_ERROR_STOP=1 -q -c 'grant update on app.audit_logs to app_backend' >/dev/null
+check 'mutação: update concedido é apanhado' "$(priv_of audit_logs update)" 't'
+# E a 0008 repõe o estado correto.
+run "$MIGRATIONS/0008_privilegios_do_app_backend.sql" >/dev/null
+check '0008 repõe audit_logs sem update' "$(priv_of audit_logs update)" 'f'
+
+echo
 if [ "$FAIL" -eq 0 ]; then
   echo 'Todas as verificações passaram.'
 else

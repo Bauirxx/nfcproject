@@ -1,7 +1,7 @@
 // Acesso ao PostgreSQL do Supabase com o papel `app_backend` (CLAUDE.md, regra 3; ADR-0013).
 // Cada operação corre numa transação com o contexto da sessão em `set_config(..., true)`:
-// as políticas RLS leem `app.company_id` e `app.is_platform_admin`, e o valor morre com a transação,
-// por isso uma ligação devolvida ao pool nunca leva o contexto de outro pedido.
+// as políticas RLS leem `app.company_id`, `app.user_id` (ADR-0027, fase B) e `app.is_platform_admin`, e o
+// valor morre com a transação, por isso uma ligação devolvida ao pool nunca leva o contexto de outro pedido.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
@@ -12,6 +12,12 @@ import { ENV, type Env } from '../config/env';
 export interface DbContext {
   companyId: string | null;
   isPlatformAdmin: boolean;
+  /**
+   * Id do utilizador da sessão, para a política `users_self_read` do ADR-0027 (fase B). Omitir é o mesmo
+   * que não ter sessão identificada — o SessionService define-o na resolução, e os endpoints autenticados
+   * recebem-no indiretamente por passarem o `companyId`. Omitido na página pública (`withoutContext`).
+   */
+  userId?: string | null;
 }
 
 /** Subconjunto do cliente `pg` usado aqui (facilita os testes). */
@@ -76,8 +82,10 @@ export async function runInContext<T>(
   try {
     await client.query('begin');
     await client.query(
-      `select set_config('app.company_id', $1, true), set_config('app.is_platform_admin', $2, true)`,
-      [context.companyId ?? '', context.isPlatformAdmin ? 'true' : 'false'],
+      `select set_config('app.company_id', $1, true),
+              set_config('app.user_id', $2, true),
+              set_config('app.is_platform_admin', $3, true)`,
+      [context.companyId ?? '', context.userId ?? '', context.isPlatformAdmin ? 'true' : 'false'],
     );
     const result = await work(client);
     await client.query('commit');

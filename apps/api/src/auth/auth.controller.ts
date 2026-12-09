@@ -86,6 +86,17 @@ export class AuthController {
     }
     setSessionCookies(res, result.accessToken, result.refreshToken, this.secure);
     const session = await this.sessions.toSession(result.identity, readAal(result.accessToken));
+    // Sem espelho em `app.users` (ADR-0027, fase B): deny por defeito, apaga os cookies e mensagem genérica.
+    if (!session) {
+      clearSessionCookies(res, this.secure);
+      await this.supabaseAuth.revoke({ accessToken: result.accessToken, refreshToken: result.refreshToken });
+      await this.audit.record({
+        action: 'auth.login_failed',
+        actor: { id: result.identity.id, name: '', email: body.email, companyId: null, isPlatformAdmin: false },
+        metadata: { reason: 'no_mirror' },
+      });
+      throw new UnauthorizedException({ error: { code: 'invalid_credentials' } });
+    }
     if (session.mfaPending) return { status: 'mfa_required' };
     await this.audit.record({
       action: 'auth.login',

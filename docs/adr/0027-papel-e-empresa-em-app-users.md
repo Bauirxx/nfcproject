@@ -1,8 +1,8 @@
 # ADR-0027 — Papel e empresa a partir de `app.users`: espelho primeiro, troca da fonte depois
 
-- Estado: aceite (fase A feita; fase B planeada, não implementada)
-- Data: 2026-12-04
-- Requisitos: CLAUDE.md regras 2 e 3; tarefa T-BE-15
+- Estado: aceite (fase A e fase B implementadas; o dono ainda tem de aplicar a 0006 e a 0007 em produção)
+- Data: 2026-12-04 (fase A), 2026-12-09 (fase B)
+- Requisitos: CLAUDE.md regras 2 e 3; tarefas T-BE-15 e T-BE-20
 - Relacionado: ADR-0011 e ADR-0015 (sessão), ADR-0017 (service_role e convites), ADR-0023 (reposição do MFA)
 
 ## Contexto
@@ -44,21 +44,34 @@ Fazer isto em duas fases, e **não** trocar a fonte na mesma alteração que pre
   duas vezes, e verifica o resultado. Não havia teste nenhum às migrações.
 - Nada no comportamento da aplicação muda nesta fase.
 
-### Fase B (planeada)
+### Fase B (feita em 2026-12-09)
 
-Só depois de (a) o dono aplicar a 0006 e o relatório vir vazio ou resolvido, e (b) os 45 testes de
-integração correrem contra o Supabase real. O desenho previsto:
+Depois de (a) a fase A estar aplicada em produção pelo dono — o que ainda não aconteceu a 2026-12-09 — e
+(b) os 45 testes de integração correrem em qualquer máquina (T-BE-16, feito a 2026-12-04). O desenho:
 
-1. Uma política de auto-leitura em `app.users`, para o backend poder ler a linha do utilizador antes de
-   saber a que empresa pertence: `id = nullif(current_setting('app.user_id', true), '')::uuid`, com o
-   `app.user_id` definido na transação a partir do `sub` do token já validado.
-2. O papel e a empresa passam a sair dessa leitura; o `app_metadata` fica como espelho, para o RLS do
-   Supabase Auth e para compatibilidade.
-3. Uma conta sem linha em `app.users` **não** tem sessão (negar por defeito), com uma mensagem genérica.
-4. Custo a medir: uma consulta por pedido autenticado, ou uma cache curta por token.
+1. **Política de auto-leitura em `app.users`** (migração 0007): `id = nullif(current_setting('app.user_id',
+   true), '')::uuid`. SELECT-only, `to app_backend`. Soma-se à política `users_rw` existente (as políticas
+   RLS são permissivas, logo a visibilidade final é a UNIÃO). O `app.user_id` é definido na transação pelo
+   `DatabaseService` a partir do `sub` do token já validado pelo Supabase.
+2. **O `SessionService.toSession` lê `app.users`** depois de o Supabase devolver a identidade: se houver
+   linha, o papel, a empresa e o nome saem de lá (o `app_metadata` passou a ser o espelho). Sem linha,
+   `toSession` devolve `null` — e todos os chamadores (`login`, `verify` do MFA, `confirm` do MFA e
+   `account.updateAccount`) tratam isso como sessão negada.
+3. **No login, a resposta é `invalid_credentials` genérico** — igual a uma palavra-passe errada —, e os
+   cookies são apagados e a sessão revogada no Supabase. Os detalhes só aparecem na auditoria
+   (`metadata.reason = 'no_mirror'`).
+4. **Custo:** uma transação por pedido autenticado (a existente) com o `app.user_id` adicional, e uma
+   leitura por linha em `app.users` por cada resolução de sessão. Não há cache por token: o pool do pg já
+   dá a transação, e uma leitura por SELECT indexada pela chave primária é barata o suficiente.
 
-**Esta fase não se faz sem os testes de integração.** É o caminho de autenticação de toda a
-plataforma; um erro aqui não dá 500, tranca o acesso.
+**Ordem de deploy obrigatória, por causa da RLS:**
+
+1. **Primeiro a migração 0007** (`supabase/aplicar-pendentes.sql` incluída). A política sozinha não muda
+   comportamento nenhum — nada no sistema define `app.user_id` ainda.
+2. **Só depois o código em produção.** Se o backend for deployado antes de a 0007 estar aplicada, a RLS de
+   `users_rw` não devolve a linha (o `app.company_id` está vazio durante a resolução) e **todas as
+   sessões são negadas**: login responde `invalid_credentials` apesar da palavra-passe estar certa. Em
+   caso de erro, reverter o deploy ou aplicar a 0007 restaura o sistema.
 
 ## Alternativas consideradas
 
@@ -91,3 +104,19 @@ plataforma; um erro aqui não dá 500, tranca o acesso.
 - A Supabase avisa que o schema `auth` lhe pertence e pode mudar. As colunas que não são essenciais são
   lidas por `to_jsonb(u)->>'...'`, que devolve `null` se a coluna não existir, em vez de fazer a migração
   falhar; só `id`, `email` e `raw_app_meta_data` são usados diretamente.
+- **Consequências da fase B (2026-12-09):**
+  - Um bug subtil evitado: em divergências entre `app_metadata` e `app.users` (uma mudança de papel que
+    escreveu num sítio e falhou no outro), o espelho ganha a partir daqui. Antes, qualquer uma podia
+    ganhar sem aviso.
+  - O `AuthIdentity` que o `mapSupabaseUser` devolve passou a ser uma fase intermédia: o `role` e o
+    `companyId` dele são lidos para a auditoria do login falhado e para invalidar cedo os papéis
+    desconhecidos, mas o que vai para a `SessionUser` é o da `app.users`.
+  - **Testes:** `scripts/test-migrations.sh` ganhou uma secção que exercita a política nova (incluindo a
+    mutação de controlo); `session.service.test.ts` cobre os três cenários novos (espelho divergente,
+    sem espelho, papel inválido no espelho) e os `auth.controller.test.ts` / `mfa.controller.test.ts`
+    cobrem o caminho de sessão negada por falta de espelho.
+  - Fica **uma área em aberto para a fase 5**: se o Supabase dropar uma ligação a meio da resolução e o
+    SessionService falhar a ler o espelho, a sessão é negada. Não há reconciliação silenciosa nem cache.
+    É a escolha certa (pior é dar acesso com um papel errado ou cachear um papel caducado), mas convém
+    saber: um picozinho de instabilidade do pool dá-se a ver como logins a falhar com
+    `invalid_credentials`. O aviso vai para o logger como `warn` (`SessionService.readMirror`).
