@@ -40,6 +40,10 @@ const SAFE_BUCKET = /^[a-z0-9][a-z0-9-]*$/;
 /** `true` se o nome é seguro para usar como caminho dentro da pasta do bucket. */
 export function isSafeObjectPath(bucket: string, path: string): boolean {
   return (
+    // Sem ReDoS: as duas expressões são ancoradas nos dois extremos e só têm classes de caracteres com
+    // `*`, sem alternância nem quantificadores sobrepostos. O `/` não pertence à classe que o antecede
+    // em `SAFE_PATH`, por isso o grupo opcional também não cria ambiguidade. O tempo é linear.
+    // nosemgrep: ajinabraham.njsscan.dos.regex_dos.regex_dos
     SAFE_BUCKET.test(bucket) &&
     SAFE_PATH.test(path) &&
     !path.split('/').includes('..') &&

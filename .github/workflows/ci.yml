@@ -181,8 +181,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Conjuntos públicos + regras próprias (.semgrep/). As três regras excluídas só confirmam que o helmet
-      # está ativo (resultados «bons» do njsscan), não são problemas.
+      # Conjuntos públicos + regras próprias (.semgrep/). As quatro regras excluídas são a família
+      # `good_helmet_checks` do njsscan: cada uma dispara por o cabeçalho **estar** configurado, que é
+      # precisamente o que se quer. São resultados «bons» que o ruleset marca como bloqueantes, não
+      # problemas. A `frame_guard` juntou-se às outras três quando o `frameguard: deny` passou a ser
+      # explícito em `security-headers.ts` (por omissão o helmet punha SAMEORIGIN, que contradizia o
+      # `frame-ancestors 'none'` da CSP).
       - name: Semgrep
         run: >-
           semgrep scan --metrics=off --error
@@ -191,6 +195,7 @@ jobs:
           --exclude-rule ajinabraham.njsscan.good.good_helmet_checks.helmet_header_check_csp
           --exclude-rule ajinabraham.njsscan.good.good_helmet_checks.helmet_header_hsts
           --exclude-rule ajinabraham.njsscan.good.good_helmet_checks.helmet_header_referrer_policy
+          --exclude-rule ajinabraham.njsscan.good.good_helmet_checks.helmet_header_frame_guard
 
   # As imagens de `docker/` são o ambiente local (ADR-0029) e o artefacto de deploy. Construí-las aqui é
   # o que impede um Dockerfile de se partir sem ninguém ver, e confirma que o build do frontend não leva

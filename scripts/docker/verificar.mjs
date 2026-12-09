@@ -22,12 +22,15 @@
 //
 // Não precisa de segredos: as chaves vêm de `.docker/env`, e as palavras-passe são geradas por execução.
 import { readdirSync, readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { crc32, deflateSync } from 'node:zlib';
 import { generateTotp } from '../../apps/web/src/mocks/totp.ts';
 
 const BASE = process.env.BASE_URL ?? 'http://127.0.0.1:8080';
 const GOTRUE = process.env.GOTRUE_URL ?? 'http://127.0.0.1:54321/auth/v1';
-const SUFIXO = Math.random().toString(36).slice(2, 8);
+// `randomBytes` e não `Math.random()`: o sufixo entra na palavra-passe das contas que esta verificação
+// cria no GoTrue, e um gerador previsível numa credencial é um defeito mesmo num ambiente local.
+const SUFIXO = randomBytes(4).toString('hex');
 
 function lerEnv(caminho) {
   const valores = {};
@@ -250,7 +253,7 @@ const PREFIXO_EMPRESA = 'Verificacao';
 const marca = { primaryColor: '#1e40af', accentColor: '#0ea5e9' };
 
 // Palavras-passe desta execução, aleatórias: não há nada fixo com aspeto de credencial neste ficheiro.
-const PASSWORD = `Verificacao#${SUFIXO}${Math.random().toString(36).slice(2, 6)}`;
+const PASSWORD = `Verificacao#${SUFIXO}${randomBytes(3).toString('hex')}`;
 
 // Emails desta execução. Nada fixo: dois sufixos iguais nunca se cruzam.
 const EMAIL_PLATAFORMA = `verificacao.plataforma.${SUFIXO}@exemplo.test`;
