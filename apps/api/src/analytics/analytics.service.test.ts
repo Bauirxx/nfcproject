@@ -82,6 +82,7 @@ describe('toCompany', () => {
       contact_email: 'geral@acme.test',
       logo_url: null,
       brand: { primaryColor: '#123456', accentColor: 'vermelho' },
+      status: 'active',
       created_at: new Date('2026-01-01T00:00:00Z'),
       cards_count: 2,
       members_count: 3,
@@ -89,8 +90,39 @@ describe('toCompany', () => {
     expect(company).toMatchObject({
       contactEmail: 'geral@acme.test',
       brand: { primaryColor: '#123456', accentColor: '#0f766e' },
+      status: 'active',
       cardsCount: 2,
       createdAt: '2026-01-01T00:00:00.000Z',
     });
+  });
+
+  it('um status fora do enum cai no fallback active (defesa em profundidade)', () => {
+    const company = toCompany({
+      id: 'co_a',
+      name: 'ACME',
+      contact_email: 'geral@acme.test',
+      logo_url: null,
+      brand: {},
+      status: 'qualquer',
+      created_at: new Date('2026-01-01T00:00:00Z'),
+      cards_count: 0,
+      members_count: 0,
+    });
+    expect(company.status).toBe('active');
+  });
+
+  it('status inactive propaga-se', () => {
+    const company = toCompany({
+      id: 'co_a',
+      name: 'ACME',
+      contact_email: 'geral@acme.test',
+      logo_url: null,
+      brand: {},
+      status: 'inactive',
+      created_at: new Date('2026-01-01T00:00:00Z'),
+      cards_count: 0,
+      members_count: 0,
+    });
+    expect(company.status).toBe('inactive');
   });
 });

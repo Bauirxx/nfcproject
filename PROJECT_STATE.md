@@ -76,6 +76,7 @@ O que mais existe e está verificado:
 
 | Tarefa | Estado | O que falta |
 | --- | --- | --- |
+| T-BE-21 Desativar empresas (ADR-0027 reutiliza o espelho; ver `requirements.md`) | Em revisão | Migração `0009_company_status.sql`: coluna `status` (`active` por omissão, `inactive` suspende), index parcial em `inactive`, `public_cards` passa a exigir `co.status = 'active'`, política `companies_self_read` (SELECT-only, deixa o `SessionService` ler o estado da empresa durante o `readMirror`), nova ação `company.status_changed` no `audit_logs`. Backend: `SessionService.readMirror` faz LEFT JOIN em `app.companies` e `toSession` devolve `null` quando a empresa é `inactive` (exceto `platform_admin`); `CompaniesController.update` regista `company.status_changed` com `{from, to}` em metadata. Frontend: coluna «Estado» com badge, botão «Desativar/Reativar» por linha com `ConfirmDialog` e aviso explícito («os cartões respondem com a página neutra 404»). Testes: 676 unitários (91 shared + 213 api + 372 web), 44 verificações no `test-migrations.sh` com 8 novas na secção 11 e mutação de controlo. Migração **aplicada em produção a 2026-12-09** e verificada por quatro consultas diretas ao Supabase real. **Falta**: deploy do código (o pull request). A ordem é a segura — a 0009 sozinha não muda comportamento, porque é o `SessionService` que lê o `status`; e a base de dados de produção tem zero empresas |
 | T-BE-20 Papel e empresa a partir de `app.users`: fase B (ADR-0027) | Em testes | Aplicado em produção a 2026-12-09: 0005/0006/0007/0008 limpas, 5 verificações diretas contra o Supabase real a confirmar o estado, 10/10 do `database.integration.test.ts`. Migração 0007, `app.user_id` posto no `DatabaseService` por transação, `SessionService.toSession` passa a ler `app.users` e devolve `null` sem linha — login responde `invalid_credentials` genérico. Correção adicional: `0008_privilegios_do_app_backend.sql` para repor os revokes que a reaplicação da 0001 tinha anulado. 671 testes a passar (91 shared + 209 api + 371 web), 36/36 do `test-migrations.sh` (secções 9 e 10 novas com mutações de controlo). **Falta**: deploy do código em produção (o pull request) |
 | T-BE-19 Stack local sem demonstração, Storage/email verdadeiros possíveis (ADR-0031) | Concluída | Base de dados vazia confirmada por SQL depois de duas execuções da verificação (`empresas=0 perfis=0 cartoes=0 contas=1`); 99 verificações funcionais; a conta de plataforma, as empresas e os convites criados pela API |
 | T-BE-18 Uploads e email em local (ADR-0030) | Concluída | 194 testes unitários da API, 99 verificações funcionais contra o stack, e o caminho do utilizador verificado num Chromium a sério contra o stack: escolher ficheiro, recortar, guardar, e a foto aparece no editor e na página pública em 512 px WebP, sem erros de consola. `UPLOADS_DRIVER=local` e `EMAIL_TRANSPORT=ficheiro` recusados em produção |
@@ -126,6 +127,16 @@ Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
 - O tema é um store ao nível do módulo (`app/theme.ts`) sobre a única leitura de `localStorage` permitida (`shared/lib/theme-preference.ts`); o modo escuro é a classe `dark` em `<html>`.
 
 ## Alterações recentes
+
+- 2026-12-09: **Desativar empresas (T-BE-21): `status` em `app.companies`, sem apagar e sem perder histórico.**
+  - Lacuna funcional: o `platform_admin` conseguia criar e editar empresas, mas não podia desativá-las. Apagar não é uma opção — o `app.audit_logs` é append-only pelo privilégio e pelo gatilho (regra 11) e uma empresa com histórico ficaria preso. Suspender temporariamente, sim: migração `0009_company_status.sql` acrescenta a coluna `status` com default `active` (reversível). Semântica: `inactive` significa que nenhum membro entra, os cartões respondem com a mesma página neutra 404, e a empresa continua visível ao `platform_admin` para reativar. Dados preservados.
+  - **Filtro nos cartões:** a vista `app.public_cards` passou a exigir `co.status = 'active'` no JOIN com `app.companies` — uma empresa desativada deixa de ter cartões a responder, sem precisar de tocar em cada linha de `app.cards`.
+  - **Negação de sessão:** o `SessionService.readMirror` passou a fazer LEFT JOIN em `app.companies` para trazer o `status` junto com o papel e a empresa; o `toSession` devolve `null` quando a empresa é `inactive` (exceto `platform_admin`, que não tem empresa). Um membro de empresa inativa perde sessão ao primeiro pedido com `invalid_credentials` genérico, pelo mesmo caminho da T-BE-20 — não revela porquê.
+  - **Política RLS nova:** `companies_self_read` em `app.companies` (SELECT-only, `to app_backend`, lê a empresa do próprio pela via de `app.users` quando `app.user_id` está posto). A `companies_read` da 0001 exige `app.company_id`, que o `readMirror` não tem na primeira transação — sem a política nova, o LEFT JOIN devolveria sempre `null` no `status` e todos os membros perdiam sessão.
+  - **Auditoria:** nova ação `company.status_changed` na lista fechada do `audit_logs_action_check`. O `CompaniesController.update` regista-a com `{from, to}` em metadata quando o estado muda; se a alteração não toca no estado, continua a ser `company.updated`.
+  - **Painel:** nova coluna «Estado» com badge (verde `Ativa` / neutro `Inativa`), e por linha um botão «Desativar»/«Reativar» que abre o `ConfirmDialog` com aviso explícito («Enquanto estiver inativa, nenhum membro consegue iniciar sessão, e os cartões respondem com a página neutra 404») antes de chamar o `PATCH /api/companies/:id` com `{ status }`.
+  - **Testes:** 213 na API (3 novos no `toCompany` do `analytics.service.test.ts` e 2 novos no `session.service.test.ts`: empresa inativa nega sessão a membro, e não afeta `platform_admin`), 372 no web (1 novo no `companies-page.test.tsx`: fluxo completo de desativação com badge «Inativa», toast e `audit.company.status_changed`); `test-migrations.sh` subiu para 44 verificações com 8 novas na secção 11 (`status` existe, default `active`, enum válido, `public_cards` filtra, `audit_logs` aceita a nova ação, `companies_self_read` SELECT-only, lê a própria empresa com `app.user_id`, mutação de controlo que tira a política e confirma que nem a própria empresa é lida).
+  - **Ordem:** o `supabase/aplicar-pendentes.sql` passou a incluir a 0009 (5 → 6 migrações). **Aplicado em produção pelo dono no mesmo dia**, verificado por quatro consultas diretas ao Supabase real: a coluna `status` existe, a política `companies_self_read` está ativa, o `public_cards` filtra por `co.status = 'active'`, e o `audit_logs_action_check` aceita `company.status_changed`. A migração sozinha não muda comportamento nenhum — é o `SessionService` que lê o `status`, e esse código entra com o deploy. A base de dados de produção tem zero empresas, por isso não há efeito nenhum à partida. Reativar uma empresa é pôr `status = 'active'`.
 
 - 2026-12-09: **Fase B do ADR-0027 (T-BE-20): `app.users` passa a ser a fonte do papel e da empresa.**
   - A pendência «papel e empresa a partir de `app.users`: fase B» esteve aberta desde a fase A (2026-12-04) pelo risco de deixar o dono sem acesso num deploy em que o espelho não tivesse a sua linha. Os 45 testes de integração deixaram de ser um impedimento com a T-BE-16; faltava o código que trocasse a fonte. Está feito.
@@ -443,12 +454,45 @@ Verificado a 2026-12-08:
 
 ### Retomar aqui (sessão de 2026-12-09, Mac novo)
 
-**Última tarefa: T-BE-20, fase B do ADR-0027, em testes.** As migrações 0007/0008 estão aplicadas em produção
-pelo dono. Código no `testes-locais-e-pendencias`, à frente do `main`. Falta o **pull request** e o deploy
-automático do Render fica suspenso na opção «After CI Checks Pass».
+**Última tarefa: T-BE-21, desativar empresas, em revisão.**
 
-**Como verificar em local**: `bash scripts/test-migrations.sh` (36 verificações OK — secções 9 e 10 novas
-com mutações de controlo); `pnpm --filter @nfc-business/api test -- --run` (209); `pnpm --filter @nfc-business/web test -- --run` (371).
+**Estado exato.** **Commitado** em dois commits temáticos no branch `testes-locais-e-pendencias`:
+`b268922` («A fonte do papel e da empresa passa para app.users», T-BE-20) e o commit da T-BE-21 que o
+segue. As migrações 0005/0006/0007/0008/0009 estão **aplicadas em produção** pelo dono, verificadas por
+quatro consultas diretas ao Supabase real (coluna `status`, política `companies_self_read`, filtro do
+`public_cards`, `company.status_changed` na lista fechada). A T-BE-21 toca nestes ficheiros:
+- Migração nova: `supabase/migrations/0009_company_status.sql`.
+- `supabase/aplicar-pendentes.sql` atualizado (5 → 6 migrações; cabeçalho explica a 0009).
+- Backend: `apps/api/src/common/session.service.ts` (`readMirror` com LEFT JOIN em `app.companies`,
+  `toSession` nega `inactive` exceto `platform_admin`); `apps/api/src/companies/companies.controller.ts`
+  (campo `status` no `CompanyRow`, no `SELECT` e no `UPDATE`; audit `company.status_changed`).
+- Shared: `packages/shared/src/schemas/companies.ts` (`companyStatusSchema`, `status` no `companySchema`
+  e no update), `packages/shared/src/constants.ts` (`company.status_changed` em `AUDIT_ACTIONS`).
+- Frontend: `apps/web/src/features/companies/companies-page.tsx` (coluna «Estado», botão
+  «Desativar/Reativar», diálogo); `apps/web/src/shared/i18n/panel/{companies,audit}.ts`.
+- API simulada do painel: `apps/web/src/mocks/{db,handlers/companies,seed}.ts` (`status` em `DbCompany`,
+  update altera o estado e regista `company.status_changed`, seeds com `status: 'active'`).
+- Testes: `apps/api/src/common/session.service.test.ts` (+2 cenários), `apps/api/src/analytics/analytics.service.test.ts`
+  (+2 cenários no `toCompany`), `apps/web/src/features/companies/companies-page.test.tsx` (+1 fluxo),
+  `scripts/test-migrations.sh` (secção 11 nova, 8 verificações + mutação de controlo).
+
+**O que falta:**
+1. **`git push`** do branch (os commits estão locais).
+2. **Abrir pull request** (continua a faltar; é o mesmo PR que inclui T-BE-17 em diante):
+   https://github.com/Bauirxx/nfcproject/pull/new/testes-locais-e-pendencias. Sem o PR o CI não corre,
+   e é só aí que o job `images` compila as duas imagens fora deste Mac. O `gh` não está instalado neste
+   Mac, por isso o PR abre-se no browser (ou `brew install gh`).
+3. **Depois do deploy**, correr `scripts/check-production.sh` (critério 1 da T-BE-13) e confirmar o
+   `TRUST_PROXY_HOPS=2` nos logs (T-BE-05).
+
+**Nota sobre a ordem**: as migrações já estão em produção e o código ainda não. Isto é a ordem segura
+(a 0009 sozinha não muda comportamento nenhum, porque é o `SessionService` que lê o `status`). Quando o
+deploy entrar, qualquer empresa que esteja `inactive` passa a bloquear os seus membros — hoje a base de
+dados de produção tem **zero empresas**, por isso não há efeito nenhum à partida.
+
+**Como verificar em local**: `bash scripts/test-migrations.sh` (44 verificações OK, 9 migrações);
+`pnpm --filter @nfc-business/api test -- --run` (213); `pnpm --filter @nfc-business/web test -- --run` (372);
+`pnpm --filter @nfc-business/shared test -- --run` (91). `pnpm -r typecheck` e `pnpm lint` limpos.
 
 ---
 

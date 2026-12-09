@@ -8,7 +8,26 @@ export const companyTexts = {
     cards: 'Cartões',
     members: 'Membros',
     created: 'Criada',
+    status: 'Estado',
     actions: 'Ações',
+  },
+  status: {
+    active: 'Ativa',
+    inactive: 'Inativa',
+  },
+  statusChange: {
+    deactivateButton: 'Desativar',
+    activateButton: 'Reativar',
+    deactivateTitle: 'Desativar esta empresa?',
+    deactivateDescription:
+      'Enquanto estiver inativa, nenhum membro consegue iniciar sessão, e os cartões respondem com a página neutra 404. Pode reativar a qualquer momento — os dados ficam preservados.',
+    deactivateConfirm: 'Desativar',
+    activateTitle: 'Reativar esta empresa?',
+    activateDescription:
+      'Os membros voltam a conseguir iniciar sessão e os cartões voltam a responder.',
+    activateConfirm: 'Reativar',
+    deactivated: 'Empresa desativada.',
+    activated: 'Empresa reativada.',
   },
   empty: {
     title: 'Ainda não há empresas',

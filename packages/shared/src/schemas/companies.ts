@@ -18,12 +18,20 @@ export const companyNameSchema = z
   .max(LIMITS.companyMax, 'too_long')
   .refine(isSingleLineText, 'invalid_text');
 
+/**
+ * Estado de uma empresa. `inactive` suspende a empresa: os membros não conseguem iniciar sessão e os
+ * cartões devolvem a página pública neutra 404; dados preservados, reversível (T-BE-21).
+ */
+export const companyStatusSchema = z.enum(['active', 'inactive']);
+export type CompanyStatus = z.infer<typeof companyStatusSchema>;
+
 export const companySchema = z.object({
   id: idSchema,
   name: z.string(),
   contactEmail: z.string(),
   logoUrl: z.string().nullable(),
   brand: companyBrandSchema,
+  status: companyStatusSchema,
   cardsCount: z.number().int().min(0),
   membersCount: z.number().int().min(0),
   createdAt: dateTimeSchema,
@@ -49,6 +57,8 @@ export const companyUpdateRequestSchema = z.object({
   brand: companyBrandSchema.optional(),
   /** `null` remove o logótipo. */
   logoFileId: idSchema.nullable().optional(),
+  /** Alterna o estado (T-BE-21). Só o platform_admin pode mudar. */
+  status: companyStatusSchema.optional(),
 });
 export type CompanyUpdateRequest = z.infer<typeof companyUpdateRequestSchema>;
 

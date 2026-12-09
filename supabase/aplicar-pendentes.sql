@@ -1,6 +1,6 @@
 -- NFC Business: migrações pendentes, por ordem, num único colar.
--- Atualizado em 2026-12-09 para incluir a fase B do ADR-0027 (migração 0007) e a 0008, que repõe os
--- privilégios mínimos do app_backend. Procedimento em docs/deploy.md, secções 4 e 7.
+-- Atualizado em 2026-12-09 para incluir a fase B do ADR-0027 (migração 0007), a 0008 (privilégios
+-- mínimos do app_backend) e a 0009 (desativar empresas, T-BE-21). Procedimento em docs/deploy.md.
 --
 -- COMO APLICAR
 --   1. Supabase > SQL Editor > New query.
@@ -26,10 +26,16 @@
 --         `public_cards`/`public_profiles` só leitura, `uploads` sem delete, `email_suppressions` sem
 --         update. Rede de segurança: a 0001 faz um `grant` amplo que as 0002/0003 restringem, e esta
 --         migração é a que mantém o estado correto se a 0001 for reaplicada sozinha.
+--   0009  Adiciona `status` em `app.companies` (`active` por omissão, `inactive` suspende a empresa),
+--         filtra `public_cards` por empresas ativas, cria a política `companies_self_read` (necessária
+--         para o `SessionService` ler o estado da empresa na resolução da sessão) e acrescenta
+--         `company.status_changed` à lista fechada do `audit_logs`. T-BE-21.
 --
 -- ORDEM IMPORTANTE: aplique este SQL ANTES de o pull request da fase B entrar em `main`. O backend
 -- da fase B precisa da política `users_self_read` para ler a linha do próprio utilizador na resolução
 -- da sessão; sem ela, cada login é recusado com `invalid_credentials` apesar da palavra-passe estar certa.
+-- Depois da 0009 aplicada, membros de uma empresa com `status = 'inactive'` deixam de conseguir iniciar
+-- sessão e os cartões dessa empresa passam a devolver 404 — reative pondo `status = 'active'`.
 --
 -- Se alguma coisa falhar, nada fica a meio: cada bloco é uma transação do SQL Editor.
 
@@ -302,6 +308,7 @@ where u.email is not null
         and a.company_id is null)
   )
 order by 1;
+
 -- ============================================================================
 -- 0007_app_users_fonte_do_papel.sql
 -- ============================================================================
@@ -374,3 +381,62 @@ grant  select, insert, update on app.uploads to app_backend;
 revoke all on function app.anonymize_old_contact_shares() from public, anon, authenticated, app_backend;
 
 
+-- ============================================================================
+-- 0009_company_status.sql
+-- ============================================================================
+
+-- NFC Business: migração 0009 (desativar empresas, T-BE-21).
+-- O `status` em `app.companies` controla se os membros entram e se os cartões respondem. Reversível.
+
+-- 1. Coluna `status`.
+alter table app.companies
+  add column if not exists status text not null default 'active'
+    check (status in ('active', 'inactive'));
+
+create index if not exists companies_status_idx on app.companies(status) where status = 'inactive';
+
+-- 2. Vista pública: cartões ativos de empresas ativas.
+drop view if exists app.public_cards;
+create or replace view app.public_cards as
+select
+  c.id          as card_id,
+  c.token,
+  c.company_id,
+  pp.profile_id,
+  pp.slug,
+  pp.display_name,
+  pp.title,
+  pp.company,
+  pp.bio,
+  pp.photo_url,
+  pp.theme,
+  pp.contacts,
+  pp.social_links
+from app.cards c
+join app.companies co on co.id = c.company_id
+join app.public_profiles pp on pp.profile_id = c.profile_id
+where c.status = 'active' and co.status = 'active';
+
+revoke insert, update, delete, truncate on app.public_cards from app_backend;
+grant  select                            on app.public_cards to   app_backend;
+
+-- 3. Auto-leitura da empresa do próprio utilizador: o `SessionService` precisa de ler o `status` da
+-- empresa durante o `readMirror`, que corre com `app.user_id` setado e `app.company_id = null`.
+drop policy if exists companies_self_read on app.companies;
+create policy companies_self_read on app.companies for select to app_backend
+  using (
+    id in (
+      select company_id from app.users
+      where id = nullif(current_setting('app.user_id', true), '')::uuid
+    )
+  );
+
+-- 4. Nova ação na lista fechada do `audit_logs` (regra 11).
+alter table app.audit_logs drop constraint if exists audit_logs_action_check;
+alter table app.audit_logs add constraint audit_logs_action_check check (action in (
+  'auth.login', 'auth.login_failed', 'auth.logout', 'auth.mfa_enabled', 'auth.password_changed',
+  'auth.sessions_revoked', 'company.created', 'company.updated', 'company.status_changed',
+  'member.invited', 'member.role_changed', 'member.removed', 'member.mfa_reset',
+  'card.created', 'card.updated', 'card.activated', 'card.deactivated', 'card.lost', 'card.blocked',
+  'profile.created', 'profile.updated', 'contact.sent'
+));

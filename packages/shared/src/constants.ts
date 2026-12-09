@@ -117,6 +117,7 @@ export const AUDIT_ACTIONS = [
   'auth.sessions_revoked',
   'company.created',
   'company.updated',
+  'company.status_changed',
   'member.invited',
   'member.role_changed',
   'member.removed',

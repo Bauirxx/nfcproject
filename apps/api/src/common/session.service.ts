@@ -13,6 +13,8 @@ interface UserMirror {
   companyId: string | null;
   /** Nome escrito no espelho (gerido pelo convite/perfil). Pode faltar: o nome do Supabase é o recurso. */
   name: string | null;
+  /** Estado da empresa (nulo para `platform_admin`); `inactive` corta a sessão. */
+  companyStatus: 'active' | 'inactive' | null;
 }
 
 export type { ResolvedSession, SessionUser } from './session-user';
@@ -69,11 +71,13 @@ export class SessionService {
   /**
    * Completa a identidade com o papel e a empresa de `app.users` (ADR-0027, fase B) e o estado do MFA.
    * Devolve `null` se o utilizador não tiver linha em `app.users` — negar por defeito (regra 2): o
-   * `app_metadata` é só um espelho, a fonte da verdade é o espelho no schema da aplicação.
+   * `app_metadata` é só um espelho, a fonte da verdade é o espelho no schema da aplicação. Também
+   * nega quando a empresa está `inactive` (T-BE-21), exceto para `platform_admin` (sem empresa).
    */
   async toSession(identity: AuthIdentity, aal: AuthAssurance): Promise<ResolvedSession | null> {
     const mirror = await this.readMirror(identity.id);
     if (!mirror) return null;
+    if (mirror.role !== 'platform_admin' && mirror.companyStatus !== 'active') return null;
     const mfaRequired = MFA_REQUIRED_ROLES.includes(mirror.role);
     const user: SessionUser = {
       id: identity.id,
@@ -102,13 +106,23 @@ export class SessionService {
     if (!this.database.configured) return null;
     try {
       return await this.database.withContext({ companyId: null, userId, isPlatformAdmin: false }, async (db) => {
-        const result = await db.query<{ role: string; company_id: string | null; name: string | null }>(
-          'select role, company_id, name from app.users where id::text = $1',
+        const result = await db.query<{
+          role: string;
+          company_id: string | null;
+          name: string | null;
+          company_status: string | null;
+        }>(
+          `select u.role, u.company_id, u.name, c.status as company_status
+             from app.users u
+             left join app.companies c on c.id = u.company_id
+            where u.id::text = $1`,
           [userId],
         );
         const row = result.rows[0];
         if (!row || !ROLE_SET.has(row.role)) return null;
-        return { role: row.role as Role, companyId: row.company_id, name: row.name };
+        const companyStatus =
+          row.company_status === 'active' || row.company_status === 'inactive' ? row.company_status : null;
+        return { role: row.role as Role, companyId: row.company_id, name: row.name, companyStatus };
       });
     } catch (error) {
       this.logger.warn(`Falha a ler o espelho de app.users: ${error instanceof Error ? error.message : 'erro'}`);

@@ -1,22 +1,28 @@
+import type { Company } from '@nfc-business/shared/schemas';
 import { Building2, Plus, ShieldOff } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
+import { Badge } from '@/shared/components/ui/badge';
 import { Button } from '@/shared/components/ui/button';
+import { ConfirmDialog } from '@/shared/components/ui/confirm-dialog';
 import { EmptyState } from '@/shared/components/ui/empty-state';
 import { ErrorState } from '@/shared/components/ui/error-state';
 import { PageHeader } from '@/shared/components/ui/page-header';
 import { Spinner } from '@/shared/components/ui/spinner';
 import { TBody, THead, Table, Td, Th, Tr } from '@/shared/components/ui/table';
+import { toast } from '@/shared/components/ui/toast-store';
 import { formatDate } from '@/shared/i18n/format';
 import { companyTexts } from '@/shared/i18n/panel/companies';
 import { useDocumentTitle } from '@/shared/hooks/use-document-title';
-import { useCompaniesQuery } from './queries';
+import { commonTexts } from '@/shared/i18n/panel/common';
+import { useCompaniesQuery, useUpdateCompany } from './queries';
 import { ResetAdminMfaDialog } from './reset-admin-mfa-dialog';
 
 export function CompaniesPage() {
   useDocumentTitle(companyTexts.title);
   const companies = useCompaniesQuery();
   const [resetMfaOpen, setResetMfaOpen] = useState(false);
+  const [statusTarget, setStatusTarget] = useState<Company | null>(null);
 
   return (
     <section>
@@ -57,6 +63,7 @@ export function CompaniesPage() {
               <Th className="text-right">{companyTexts.columns.cards}</Th>
               <Th className="text-right">{companyTexts.columns.members}</Th>
               <Th>{companyTexts.columns.created}</Th>
+              <Th>{companyTexts.columns.status}</Th>
               <Th className="text-right">{companyTexts.columns.actions}</Th>
             </Tr>
           </THead>
@@ -68,13 +75,29 @@ export function CompaniesPage() {
                 <Td className="text-right tabular-nums">{company.cardsCount}</Td>
                 <Td className="text-right tabular-nums">{company.membersCount}</Td>
                 <Td className="text-muted-foreground">{formatDate(company.createdAt)}</Td>
+                <Td>
+                  <Badge variant={company.status === 'active' ? 'success' : 'neutral'}>
+                    {company.status === 'active' ? companyTexts.status.active : companyTexts.status.inactive}
+                  </Badge>
+                </Td>
                 <Td className="text-right">
-                  <Link
-                    to={`/painel/empresas/${company.id}`}
-                    className="text-primary underline-offset-4 hover:underline"
-                  >
-                    {companyTexts.open}
-                  </Link>
+                  <div className="flex items-center justify-end gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setStatusTarget(company)}
+                      className="text-muted-foreground underline-offset-4 hover:underline hover:text-foreground"
+                    >
+                      {company.status === 'active'
+                        ? companyTexts.statusChange.deactivateButton
+                        : companyTexts.statusChange.activateButton}
+                    </button>
+                    <Link
+                      to={`/painel/empresas/${company.id}`}
+                      className="text-primary underline-offset-4 hover:underline"
+                    >
+                      {companyTexts.open}
+                    </Link>
+                  </div>
                 </Td>
               </Tr>
             ))}
@@ -82,6 +105,47 @@ export function CompaniesPage() {
         </Table>
       )}
       <ResetAdminMfaDialog open={resetMfaOpen} onClose={() => setResetMfaOpen(false)} />
+      {statusTarget ? (
+        <CompanyStatusDialog company={statusTarget} onClose={() => setStatusTarget(null)} />
+      ) : null}
     </section>
+  );
+}
+
+/**
+ * Diálogo de confirmação para alternar `status` de uma empresa (T-BE-21). O hook de mutação é
+ * aqui dentro: só é instanciado quando há uma empresa escolhida (depende do `id`).
+ */
+function CompanyStatusDialog({ company, onClose }: { company: Company; onClose: () => void }) {
+  const update = useUpdateCompany(company.id);
+  const activating = company.status === 'inactive';
+  return (
+    <ConfirmDialog
+      open
+      onClose={() => {
+        if (!update.isPending) onClose();
+      }}
+      destructive={!activating}
+      loading={update.isPending}
+      title={activating ? companyTexts.statusChange.activateTitle : companyTexts.statusChange.deactivateTitle}
+      description={
+        activating ? companyTexts.statusChange.activateDescription : companyTexts.statusChange.deactivateDescription
+      }
+      confirmLabel={activating ? companyTexts.statusChange.activateConfirm : companyTexts.statusChange.deactivateConfirm}
+      onConfirm={() => {
+        update.mutate(
+          { status: activating ? 'active' : 'inactive' },
+          {
+            onSuccess: () => {
+              toast.success(
+                activating ? companyTexts.statusChange.activated : companyTexts.statusChange.deactivated,
+              );
+              onClose();
+            },
+            onError: () => toast.error(commonTexts.states.errorTitle),
+          },
+        );
+      }}
+    />
   );
 }

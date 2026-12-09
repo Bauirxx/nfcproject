@@ -26,13 +26,17 @@ interface MirrorRow {
   role: string;
   company_id: string | null;
   name: string | null;
+  company_status: 'active' | 'inactive' | null;
 }
 
 function setup(
   identity: AuthIdentity | null,
   options: { mirror?: MirrorRow | null; companyName?: string | null; configured?: boolean } = {},
 ) {
-  const { mirror = { role: 'company_editor', company_id: 'co_acme', name: 'Edu' }, companyName = 'ACME' } = options;
+  const {
+    mirror = { role: 'company_editor', company_id: 'co_acme', name: 'Edu', company_status: 'active' },
+    companyName = 'ACME',
+  } = options;
   const supabase = { getUser: vi.fn(async () => identity) } as unknown as SupabaseAuthService;
   const contexts: DbContext[] = [];
   const withContext = vi.fn(async (ctx: DbContext, work: (db: Queryable) => Promise<unknown>) => {
@@ -90,7 +94,7 @@ describe('SessionService', () => {
   it('se o espelho e o app_metadata divergirem, o espelho ganha (ADR-0027)', async () => {
     const { service } = setup(
       { ...editor, role: 'company_editor', companyId: 'co_outra' },
-      { mirror: { role: 'platform_admin', company_id: null, name: 'Edu Admin' }, companyName: null },
+      { mirror: { role: 'platform_admin', company_id: null, name: 'Edu Admin', company_status: null }, companyName: null },
     );
     const session = await service.resolve(requestWithCookie(`nfc_access=${TOKEN_AAL1}`));
     expect(session?.user).toMatchObject({ role: 'platform_admin', companyId: null, name: 'Edu Admin', mfaRequired: true });
@@ -103,15 +107,31 @@ describe('SessionService', () => {
 
   it('um papel inválido no espelho conta como sem linha (negar por defeito)', async () => {
     const { service } = setup(editor, {
-      mirror: { role: 'root', company_id: 'co_acme', name: null },
+      mirror: { role: 'root', company_id: 'co_acme', name: null, company_status: 'active' },
     });
     expect(await service.resolve(requestWithCookie(`nfc_access=${TOKEN_AAL1}`))).toBeNull();
+  });
+
+  it('empresa inativa nega sessão a membro (T-BE-21)', async () => {
+    const { service } = setup(editor, {
+      mirror: { role: 'company_admin', company_id: 'co_acme', name: 'Edu', company_status: 'inactive' },
+    });
+    expect(await service.resolve(requestWithCookie(`nfc_access=${TOKEN_AAL1}`))).toBeNull();
+  });
+
+  it('empresa inativa não afeta platform_admin (sem empresa, T-BE-21)', async () => {
+    const { service } = setup(
+      { ...editor, role: 'platform_admin', companyId: null },
+      { mirror: { role: 'platform_admin', company_id: null, name: 'Edu Admin', company_status: null }, companyName: null },
+    );
+    const session = await service.resolve(requestWithCookie(`nfc_access=${TOKEN_AAL1}`));
+    expect(session?.user).toMatchObject({ role: 'platform_admin', companyId: null });
   });
 
   it('administrador sem MFA: sessão válida mas só para configurar o MFA', async () => {
     const { service } = setup(
       { ...editor, role: 'platform_admin', companyId: null },
-      { mirror: { role: 'platform_admin', company_id: null, name: 'Edu' }, companyName: null },
+      { mirror: { role: 'platform_admin', company_id: null, name: 'Edu', company_status: null }, companyName: null },
     );
     const session = await service.resolve(requestWithCookie(`nfc_access=${TOKEN_AAL1}`));
     expect(session?.user).toMatchObject({ mfaRequired: true, mfaEnabled: false, companyName: null });
@@ -120,7 +140,7 @@ describe('SessionService', () => {
 
   it('com MFA ativo, só há sessão depois de verificar o segundo fator (aal2)', async () => {
     const identityMfa: AuthIdentity = { ...editor, role: 'company_admin', mfaEnabled: true };
-    const mirror: MirrorRow = { role: 'company_admin', company_id: 'co_acme', name: 'Edu' };
+    const mirror: MirrorRow = { role: 'company_admin', company_id: 'co_acme', name: 'Edu', company_status: 'active' };
     expect(
       await setup(identityMfa, { mirror }).service.getUser(requestWithCookie(`nfc_access=${TOKEN_AAL1}`)),
     ).toBeNull();
@@ -144,7 +164,7 @@ describe('SessionService', () => {
 
   it('se o nome no espelho vier vazio, cai no nome lido do Supabase', async () => {
     const { service } = setup(editor, {
-      mirror: { role: 'company_editor', company_id: 'co_acme', name: '   ' },
+      mirror: { role: 'company_editor', company_id: 'co_acme', name: '   ', company_status: 'active' },
     });
     const session = await service.resolve(requestWithCookie(`nfc_access=${TOKEN_AAL1}`));
     expect(session?.user.name).toBe('Edu');

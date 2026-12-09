@@ -230,6 +230,61 @@ run "$MIGRATIONS/0008_privilegios_do_app_backend.sql" >/dev/null
 check '0008 repõe audit_logs sem update' "$(priv_of audit_logs update)" 'f'
 
 echo
+echo '11. Desativar empresas (migração 0009; T-BE-21)'
+# 11.1 A coluna existe, com a check e o default certos.
+check 'app.companies.status existe' \
+  "$(sql "select data_type from information_schema.columns where table_schema='app' and table_name='companies' and column_name='status'")" \
+  'text'
+check 'app.companies.status default = active' \
+  "$(sql "select column_default from information_schema.columns where table_schema='app' and table_name='companies' and column_name='status'")" \
+  "'active'::text"
+# A check constraint tem de existir e aceitar só active/inactive.
+check 'status aceita active e inactive' \
+  "$(sql "select count(*) from pg_constraint where conrelid = 'app.companies'::regclass and pg_get_constraintdef(oid) like '%status = ANY%active%inactive%'")" \
+  '1'
+# 11.2 public_cards passou a filtrar empresas inativas.
+check 'public_cards filtra empresas inativas' \
+  "$(sql "select pg_get_viewdef('app.public_cards', true) like '%co.status = ''active''%'")" \
+  't'
+# 11.3 A nova ação está na lista fechada de audit_logs.
+check 'audit_logs aceita company.status_changed' \
+  "$(sql "select position('company.status_changed' in pg_get_constraintdef(oid))::int > 0 from pg_constraint where conrelid = 'app.audit_logs'::regclass and conname = 'audit_logs_action_check'")" \
+  't'
+# 11.4 Política companies_self_read: SELECT-only e deixa o próprio ler a sua empresa.
+check 'companies_self_read existe e é SELECT' \
+  "$(sql "select cmd from pg_policies where schemaname='app' and policyname='companies_self_read'")" \
+  'SELECT'
+# Prepara um utilizador com empresa para testar a política. O app.users tem FK para auth.users.
+psql "$URL" -v ON_ERROR_STOP=1 -q <<'SQL' >/dev/null
+delete from app.users where id = '00000000-0000-0000-0000-00000000ff09';
+delete from auth.users where id = '00000000-0000-0000-0000-00000000ff09';
+delete from app.companies where id = 'co_t_ff09';
+insert into app.companies (id, name, contact_email, status)
+  values ('co_t_ff09', 'Empresa FF09', 'ff09@exemplo.test', 'active');
+insert into auth.users (id, email, raw_app_meta_data, email_confirmed_at)
+  values ('00000000-0000-0000-0000-00000000ff09', 'u-ff09@exemplo.test',
+          '{"role":"company_admin","company_id":"co_t_ff09"}', now());
+insert into app.users (id, email, role, company_id, status, name)
+  values ('00000000-0000-0000-0000-00000000ff09', 'u-ff09@exemplo.test', 'company_admin', 'co_t_ff09', 'active', 'U FF09');
+SQL
+SELF_COMPANY="$(backend_sql "
+  begin;
+  select set_config('app.user_id', '00000000-0000-0000-0000-00000000ff09', true);
+  select coalesce(string_agg(id, ','), '-') from app.companies where id = 'co_t_ff09';
+  commit;" | tail -1)"
+check 'app.user_id posto: a própria empresa é visível ao backend' "$SELF_COMPANY" 'co_t_ff09'
+# Mutação de controlo: sem a política, zero linhas (a `companies_read` exige app.company_id).
+psql "$URL" -v ON_ERROR_STOP=1 -q -c 'drop policy if exists companies_self_read on app.companies' >/dev/null
+SELF_NOPOL="$(backend_sql "
+  begin;
+  select set_config('app.user_id', '00000000-0000-0000-0000-00000000ff09', true);
+  select coalesce(string_agg(id, ','), '-') from app.companies where id = 'co_t_ff09';
+  commit;" | tail -1)"
+check 'sem a política, nem a própria empresa é lida (mutação de controlo)' "$SELF_NOPOL" '-'
+# Reaplica a 0009 (idempotente).
+run "$MIGRATIONS/0009_company_status.sql" >/dev/null
+
+echo
 if [ "$FAIL" -eq 0 ]; then
   echo 'Todas as verificações passaram.'
 else

@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { getDb } from '@/mocks/db';
@@ -16,6 +16,30 @@ describe('CompaniesPage', () => {
     // O guard de permissão mostra a página 403 «Sem permissão».
     expect(await screen.findByRole('heading', { name: 'Sem permissão' })).toBeInTheDocument();
     expect(screen.queryByText('Acme Moçambique')).toBeNull();
+  });
+
+  it('desativa e reativa uma empresa com confirmação (T-BE-21)', async () => {
+    const user = userEvent.setup();
+    renderApp({ route: '/painel/empresas', as: 'u_marta' });
+    await screen.findByText('Acme Moçambique');
+
+    // Acme começa ativa: a linha mostra o botão «Desativar».
+    const acmeRow = screen.getByText('Acme Moçambique').closest('tr')!;
+    expect(acmeRow).toHaveTextContent('Ativa');
+    await user.click(acmeRow.querySelector('button')!);
+
+    // Confirmação com o aviso completo.
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent(/Desativar esta empresa\?/);
+    expect(dialog).toHaveTextContent(/os cartões respondem com a página neutra 404/i);
+    await user.click(within(dialog).getByRole('button', { name: 'Desativar' }));
+
+    // Depois da mutação: badge «Inativa» e botão passa a «Reativar». Audit registada.
+    expect(await screen.findByText('Empresa desativada.')).toBeInTheDocument();
+    const acmeRowAfter = screen.getByText('Acme Moçambique').closest('tr')!;
+    expect(acmeRowAfter).toHaveTextContent('Inativa');
+    expect(getDb().companies.find((c) => c.id === 'co_acme')?.status).toBe('inactive');
+    expect(getDb().audit[0]).toMatchObject({ action: 'company.status_changed', target: 'Acme Moçambique' });
   });
 });
 

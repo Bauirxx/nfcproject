@@ -40,6 +40,7 @@ export interface DbCompany {
   contactEmail: string;
   logoUrl: string | null;
   brand: CompanyBrand;
+  status: 'active' | 'inactive';
   createdAt: string;
 }
 
