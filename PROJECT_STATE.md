@@ -104,11 +104,13 @@ Fase 5 (antes de gravar os chips definitivos):
 
 ## Bloqueios
 
+- T-BE-22 (os limites por IP não valem por cliente em produção) e, por dependência, T-BE-05: esperam uma decisão do dono entre acertar o `TRUST_PROXY_HOPS` no painel do Render e passar a uma entrada única de confiança. O diagnóstico está fechado; o que falta é a escolha, porque um número fixo de saltos não serve os dois caminhos de entrada ao mesmo tempo.
 - T-BE-07 (ZAP): não há ambiente de staging.
 - Gravação dos chips definitivos: depende do domínio próprio (o endereço é permanente). O procedimento e o código já estão prontos (ADR-0026).
 
 ## Problemas conhecidos e pontos por confirmar
 
+- **DEFEITO ABERTO (T-BE-22), encontrado a 2026-12-10 na primeira verificação de produção depois do deploy: os limites por IP não valem por cliente.** Pelo caminho do frontend, 250 pedidos à página pública em 13 segundos passam **todos**, sem um único 429; direto à API passam 224 antes de o limite engatar, ou seja cerca de 4 cestos de 60. O código está correto — o teste unitário do limite passa e o stack local em Docker devolve 429 — e o limitador funciona; o que está errado é a **chave**. O `clientIp(req)` devolve o IP de um proxy e não o do cliente, porque o `trust proxy` (`TRUST_PROXY_HOPS`) não corresponde à cadeia real. Afeta a regra 4, a metade por IP da regra 1 (a metade por email, que protege uma conta concreta, continua a funcionar) e a fiabilidade da deduplicação da regra 6. O ADR-0025 já aceitava isto no acesso direto ao Render; **pelo Vercel não está coberto e é o caminho dos utilizadores reais**. Precisa de uma decisão do dono entre acertar o `TRUST_PROXY_HOPS` no painel do Render ou passar a uma entrada única de confiança. Detalhe e critérios na T-BE-22 de `docs/requirements.md`.
 - Os endpoints marcados como «inferidos» no ADR-0004 e os pressupostos P-01 a P-08 de `docs/requirements.md` precisam de confirmação quando o backend for desenhado.
 - `apps/web/src/mocks/credentials.ts` tem palavras-passe e chaves TOTP fictícias (domínios `.test`): exceção feita linha a linha no gitleaks e mocks excluídos do Semgrep (ADR-0020).
 - Tailwind 4 exige browsers recentes (Safari 16.4, Chrome 111, Firefox 128).
@@ -127,6 +129,14 @@ Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
 - O tema é um store ao nível do módulo (`app/theme.ts`) sobre a única leitura de `localStorage` permitida (`shared/lib/theme-preference.ts`); o modo escuro é a classe `dark` em `<html>`.
 
 ## Alterações recentes
+
+- 2026-12-10: **Merge do PR #17, primeiro deploy do pipeline completo, e um defeito real encontrado na verificação de produção.**
+  - **Merge feito** com merge commit (`a42ad71`), não squash: os 25 commits são um por tarefa e um squash perdia esse histórico. O CI correu outra vez no `main` e ficou verde.
+  - **Deploy automático do Render** (`autoDeploy: true`), concluído em cerca de 4 minutos. Confirmado com um detetor objetivo em vez de se esperar pelo painel: o `frameguard: { action: 'deny' }` desta entrega muda o `X-Frame-Options` de `SAMEORIGIN` para `DENY`, e o cabeçalho virou em produção — verificado em 5 pedidos seguidos para excluir oscilação entre instâncias. É o primeiro deploy em que o papel e a empresa da sessão vêm de `app.users` (fase B do ADR-0027).
+  - **`scripts/check-production.sh`: 26 das 26 verificações de borda a passar** — cabeçalhos, HSTS, CSP sem `unsafe-*`, CORS fechado pelos dois caminhos, redireção de http, 404 neutro com `noindex` e `no-store`, ausência de stack traces, 401 sem sessão, TRACE recusado (405), corpo de 200 KB recusado (413). É a primeira vez que o critério 1 da T-BE-13 corre contra produção a sério. O `X-Frame-Options: DENY` passar aqui é confirmação independente do deploy, porque antes falhava.
+  - **Com `--rate-limits`, falhou — e é um defeito a sério, não ruído.** Ver a T-BE-22. Resumo: pelo frontend passam 250 de 250 pedidos sem um 429; direto à API passam 224. O limitador funciona e o código está correto; a chave é que está errada, porque o `clientIp(req)` devolve o IP de um proxy. Diagnóstico fechado por eliminação, não por suposição: excluí a rota errada (li o caminho até ao `enforceRateLimit`), o escopo de pedido do NestJS (não existe no projeto), o tempo (os pedidos foram em paralelo, 4 s para 80), a cache do Vercel (`x-vercel-cache: MISS` em todos) e o `X-Forwarded-For` escolhido por mim (com um valor fixo o resultado não muda). O que fechou o caso foi o volume: a 250 pedidos aparecem 429 no acesso direto, e os ~224 aceites dividem-se por cerca de 4 cestos de 60 — o número de endereços da borda do Render.
+  - **A verificação foi reforçada para não deixar isto passar outra vez.** A secção 8 do script olhava só para «apareceu algum 429?» em 70 pedidos **em série** — e em série 70 pedidos a 0,5 s saem da janela de 60 s, o que já era um falso OK à espera de acontecer. Agora dispara 250 pedidos **em paralelo**, mede **quantos** passam, separa os dois caminhos (o ADR-0025 aceita o acesso direto, o frontend não) e falha se passarem mais de 120. Com o limite a funcionar os aceites são ~60; hoje são 250 e 224.
+  - **Documentação corrigida onde afirmava proteção que não existe:** as linhas de Spoofing e de Denial of service da modelação STRIDE da T-BE-05 deixaram de contar o limite por IP como mitigação. Na página pública o que protege é a entropia do token, e contra inundação o que resta é a cache de 60 s, o `statement_timeout` e o limite de 120 eventos/min **por cartão**, que é independente do IP e esse funciona. A T-BE-05 passou a **Bloqueada** e a T-BE-13 mantém o critério 1 aberto.
 
 - 2026-12-09: **Primeiro CI completo (PR #17): 8 de 10 jobs verdes à primeira, dois corrigidos.**
   - O `gh` foi instalado (`brew install gh`), o branch `testes-locais-e-pendencias` subiu e o **PR #17** abriu. É a primeira vez que os jobs `images`, `e2e` e «Base de dados» correm fora deste Mac — e os três passaram (imagens 3m41s, Playwright 1m29s, base de dados 52s). Confirma o que o stack local já indicava: os dois Dockerfiles compilam num runner limpo, os 54 cenários de Playwright passam contra o build com a CSP de produção, e os testes de integração correm no PostgreSQL do CI como `app_backend`.
@@ -455,6 +465,7 @@ repetidas desde então (o stack em Docker e o gitleaks em contentor, que precisa
 - gitleaks 8.30.1 (em contentor): 8 ocorrências, **todas em ficheiros ignorados pelo Git** (`.docker/env` e `apps/web/dist/`); zero no que seria commitado.
 - `pnpm --filter @nfc-business/web test:e2e`: **54 execuções a passar** (27 testes × `desktop` e `mobile-360`), contra o build com a CSP de produção.
 - Builds: web com o orçamento do bundle (página pública ~77 KB gzip, abaixo de 100 KB) e api (`dist/server.cjs`, que arranca e responde em JSON).
+- `scripts/check-production.sh` contra produção (2026-12-10, depois do merge e do deploy): **26 das 26 verificações de borda a passar**. Com `--rate-limits`: **3 falhas**, que são o defeito aberto da T-BE-22 e não ruído do teste — pelo frontend passam 250 de 250 pedidos sem um 429, e direto à API passam 224.
 - CI no GitHub (**PR #17**, 2026-12-09): **8 de 10 verificações verdes à primeira**, com o `images`, o `e2e` e o passo de integração do job «Base de dados» a correrem fora deste Mac pela primeira vez — e a passarem. As duas que falharam (`Vulnerabilidades em dependências`, `Semgrep`) estão corrigidas; ver «Alterações recentes».
 - A instabilidade sob carga dos `findBy*` está resolvida (`asyncUtilTimeout` de 5 s em `src/test/setup.ts`); três execuções seguidas do `pnpm test` da raiz, verdes.
 - `scripts/test-migrations.sh`: **44 verificações a passar** sobre **9 migrações** (aplicadas duas vezes num PostgreSQL 17 limpo, regra 3; inclui os sete cenários do espelho da 0006, os 14 privilégios da 0008 e as 8 do `status` da 0009, com mutação de controlo em cada bloco novo).
@@ -463,7 +474,42 @@ repetidas desde então (o stack em Docker e o gitleaks em contentor, que precisa
 
 ## Registo de continuidade
 
-### Retomar aqui (sessão de 2026-12-09, Mac novo)
+### Retomar aqui (sessão de 2026-12-10, Mac novo)
+
+**Última tarefa: T-BE-13, verificação da borda em produção — e um defeito aberto, a T-BE-22.**
+
+**Estado exato.** O **PR #17 está merged** (`a42ad71` em `main`, merge commit) e o **deploy do Render
+está feito e confirmado**. O código da fase B do ADR-0027 está em produção: o papel e a empresa da
+sessão vêm agora de `app.users`. As 26 verificações de borda do `check-production.sh` passam.
+
+**O que falta, por ordem:**
+1. **O dono tem de iniciar sessão em produção e confirmar que entra.** É a única coisa que não consigo
+   verificar sem as credenciais, e é precisamente o risco da fase B: se o espelho `app.users` não
+   tivesse a linha da conta, o acesso ficava trancado em vez de dar erro. A linha foi verificada por
+   consulta direta ao Supabase a 2026-12-09, por isso a expectativa é que entre sem nada de especial.
+   **Se não entrar:** reverter o deploy no Render para a versão anterior. As migrações **não** precisam
+   de ser desfeitas — sozinhas não mudam comportamento nenhum.
+2. **Decidir o que fazer na T-BE-22** (defeito dos limites por IP, detalhe em `docs/requirements.md`).
+   Duas opções: (a) acertar o `TRUST_PROXY_HOPS` no painel do Render e reconfirmar com
+   `bash scripts/check-production.sh --rate-limits`, que agora tem um critério nítido — os aceites têm
+   de ser ~60 e não 250; (b) entrada única de confiança, com o rewrite do Vercel a pôr um cabeçalho
+   secreto que a API exige, o que torna a cadeia de proxies determinística e retira o acesso direto.
+   A (b) resolve de raiz e também retira o risco que o ADR-0025 tinha aceitado, mas precisa de ADR.
+   **Suspeita a confirmar primeiro, e é de graça:** o `render.yaml` define `TRUST_PROXY_HOPS: '2'`, mas
+   se o serviço no Render foi criado à mão e não a partir do blueprint, esse valor nunca foi aplicado e
+   vale o default, 1. Ver o painel do Render antes de mexer em código.
+3. Resto das pendências do dono, inalteradas: cópia de segurança fora do Mac e primeiro teste de
+   restauro (critério 3 da T-BE-09), contactos e simulação do plano de incidentes (T-BE-10), proteger
+   o `main` no GitHub, alertas do Dependabot, «After CI Checks Pass» no Render, e os modelos de email
+   e Redirect URLs no Supabase Auth.
+
+**Como verificar em local**: `bash scripts/test-migrations.sh` (44 verificações, 9 migrações);
+`pnpm -r test -- --run` (676); `pnpm -r typecheck` e `pnpm lint`. Contra produção:
+`bash scripts/check-production.sh` (26 OK) e `--rate-limits` (3 falhas conhecidas, a T-BE-22).
+
+---
+
+### Sessão anterior (2026-12-09, Mac novo)
 
 **Última tarefa: T-BE-21, desativar empresas, em revisão.**
 

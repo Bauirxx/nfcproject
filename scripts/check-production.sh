@@ -61,6 +61,15 @@ status_of() {
 
 has() { printf '%s' "$1" | grep -qiE "$2" && echo 1 || echo 0; }
 
+# Quantos pedidos a um token inválido foram aceites (404) em `$2` tentativas paralelas; o resto levou 429.
+# Em paralelo de propósito: em série, 250 pedidos a ~0,5 s cada levam mais de dois minutos e saem da
+# janela de 60 s do limite, que assim nunca é atingido — um falso OK.
+aceites_antes_do_limite() {
+  { seq 1 "$2" \
+      | xargs -P 10 -I{} curl -sS -o /dev/null -w '%{http_code}\n' --max-time "$TIMEOUT" "$1" 2>/dev/null \
+      | grep -c '^404$'; } || true
+}
+
 echo
 echo "Frontend: $FRONTEND"
 echo "API (direta): $API"
@@ -141,12 +150,29 @@ check "corpo de 200 KB recusado com 413 ou 400 (obtido: $CODE)" \
 if [ "$RATE_LIMITS" = '1' ]; then
   echo
   echo '8. Limites de pedidos (gera 429 e pode gerar alertas)'
-  SEEN_429=0
-  for _ in $(seq 1 70); do
-    CODE="$(status_of "$FRONTEND/api/public/cards/$INVALID")"
-    [ "$CODE" = '429' ] && { SEEN_429=1; break; }
+  # 60 pedidos por minuto por IP na página pública (regra 4).
+  #
+  # Ver um 429 não basta, e foi por isso que esta verificação deixou passar o defeito encontrado a
+  # 2026-12-10: se a chave do limite não for o IP do cliente — por exemplo quando o `trust proxy` não
+  # corresponde à cadeia real de proxies — o limite passa a ser por IP de *proxy*. Aí cada pedido cai
+  # num cesto diferente e deixa de haver limite por cliente, embora o código esteja correto. Por isso
+  # conta-se quantos passam: com o limite a funcionar são cerca de 60, não 216 nem 250.
+  #
+  # Os dois caminhos são medidos em separado porque não são equivalentes: o ADR-0025 aceita que no
+  # acesso direto ao Render o IP seja escolhido pelo cliente, mas pelo frontend o limite tem de valer.
+  TOTAL=250
+  TETO=120
+  for CAMINHO in "pelo frontend|$FRONTEND" "direto à API|$API"; do
+    NOME="${CAMINHO%%|*}"
+    BASE="${CAMINHO#*|}"
+    ACEITES="$(aceites_antes_do_limite "$BASE/api/public/cards/$INVALID" "$TOTAL")"
+    check "$NOME: aparece 429 em $TOTAL pedidos dentro da janela" \
+      "$([ "$ACEITES" -lt "$TOTAL" ] && echo 1 || echo 0)" \
+      "nenhum 429 em $TOTAL pedidos"
+    check "$NOME: o limite é por cliente e não por IP de proxy (aceites: $ACEITES, esperado ≤ $TETO)" \
+      "$([ "$ACEITES" -le "$TETO" ] && echo 1 || echo 0)" \
+      "passaram $ACEITES, ou seja cerca de $(( (ACEITES + 59) / 60 )) cestos de 60"
   done
-  check 'a página pública responde 429 ao passar dos 60 por minuto' "$SEEN_429"
 else
   echo
   echo '8. Limites de pedidos: ignorado (corra com --rate-limits para verificar)'
