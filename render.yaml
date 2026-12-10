@@ -10,7 +10,10 @@ services:
     buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm --filter @nfc-business/api build
     startCommand: node apps/api/dist/server.cjs
     healthCheckPath: /api/health
-    autoDeploy: true
+    # Deploy manual, por decisão do dono (2026-12-10): nenhum merge em `main` chega a produção sozinho.
+    # A validação faz-se no stack local em Docker (ADR-0029) enquanto não existir staging (T-BE-07, bloqueada).
+    # Promover em Render -> nfc-business-api -> Manual Deploy -> Deploy latest commit.
+    autoDeploy: false
     envVars:
       - key: NODE_ENV
         value: production
@@ -37,7 +40,9 @@ services:
       # Hash dos IPs nas estatísticas (ADR-0014): o Render gera um valor aleatório.
       - key: IP_HASH_SECRET
         generateValue: true
-      # O frontend no Vercel reencaminha /api para o Render: dois proxies à frente do backend.
+      # Número de proxies à frente do backend. POR CONFIRMAR POR MEDIÇÃO (T-BE-22, ADR-0032): o valor '2'
+      # foi assumido no ADR-0025, mas as contagens de `scripts/check-production.sh` indicam uma cadeia mais
+      # longa. Medir com `GET /api/diagnostics/forwarding` e corrigir aqui **e** no painel do Render.
       - key: TRUST_PROXY_HOPS
         value: '2'
       # Origem do frontend (link do cartão no VCF), definida depois de publicar no Vercel.
