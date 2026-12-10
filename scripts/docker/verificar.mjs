@@ -25,6 +25,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { crc32, deflateSync } from 'node:zlib';
 import { generateTotp } from '../../apps/web/src/mocks/totp.ts';
+import { espelhar } from './espelho.mjs';
 
 const BASE = process.env.BASE_URL ?? 'http://127.0.0.1:8080';
 const GOTRUE = process.env.GOTRUE_URL ?? 'http://127.0.0.1:54321/auth/v1';
@@ -214,6 +215,9 @@ async function criarConta(email, password, role, empresa, nome) {
   if (!resposta.ok) throw new Error(`criar ${email}: ${resposta.status} ${await resposta.text()}`);
   const { id } = await resposta.json();
   criadas.push(id);
+  // Sem linha em `app.users` não há sessão (ADR-0027 fase B): o papel da sessão sai do espelho, não do
+  // `app_metadata`. Quem é convidado pela aplicação já fica espelhado; estas contas não passam pelo convite.
+  espelhar({ id, email, nome, papel: role, empresa: empresa });
   return id;
 }
 

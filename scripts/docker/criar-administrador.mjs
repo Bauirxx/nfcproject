@@ -15,6 +15,7 @@
 // desaparece com o processo. Quem a perder usa a recuperação da aplicação, ou corre isto outra vez com
 // `--repor-password`.
 import { readFileSync } from 'node:fs';
+import { espelhar } from './espelho.mjs';
 
 const GOTRUE = process.env.GOTRUE_URL ?? 'http://127.0.0.1:54321/auth/v1';
 const [email, password, ...resto] = process.argv.slice(2).filter((a) => !a.startsWith('--'));
@@ -73,6 +74,8 @@ if (!conta) {
     console.error(`Não foi possível criar a conta: ${resposta.status} ${(await resposta.text()).slice(0, 200)}`);
     process.exit(1);
   }
+  const { id } = await resposta.json();
+  espelhar({ id, email, nome: null, papel: papel.role, empresa: papel.company_id });
   console.log(`conta criada: ${email} (platform_admin)`);
 } else {
   // Idempotente: garante o papel, e só toca na password se for pedido.
@@ -86,6 +89,8 @@ if (!conta) {
     console.error(`Não foi possível atualizar a conta: ${resposta.status}`);
     process.exit(1);
   }
+  // Também aqui, e não só na criação: é isto que destranca uma conta que ficou sem espelho (ADR-0027 fase B).
+  espelhar({ id: conta.id, email, nome: conta.user_metadata?.name ?? null, papel: papel.role, empresa: papel.company_id });
   console.log(reporPassword ? `conta já existia: palavra-passe reposta (${email})` : `conta já existia: papel confirmado (${email})`);
 }
 
