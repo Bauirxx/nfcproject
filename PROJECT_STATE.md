@@ -33,7 +33,7 @@ Atualizado em 2026-12-09. **Para retomar noutro PC, comece pela secção «Regis
 
 ## Módulos
 
-auth, companies, members, cards, profiles, sharing (página pública e VCF), contact-sending, analytics, themes (dentro dos perfis, P-02), audit e uploads. Todos têm ecrãs e endpoints reais.
+auth, companies, members, cards, profiles, sharing (página pública e VCF), contact-sending, analytics, themes (dentro dos perfis, P-02), audit e uploads. Todos têm ecrãs e endpoints reais. Mais `diagnostics` (ADR-0032), que é de operação e não de domínio: só tem endpoint, sem ecrã.
 
 ## Funcionalidades concluídas
 
@@ -104,13 +104,14 @@ Fase 5 (antes de gravar os chips definitivos):
 
 ## Bloqueios
 
-- T-BE-22 (os limites por IP não valem por cliente em produção) e, por dependência, T-BE-05: esperam uma decisão do dono entre acertar o `TRUST_PROXY_HOPS` no painel do Render e passar a uma entrada única de confiança. O diagnóstico está fechado; o que falta é a escolha, porque um número fixo de saltos não serve os dois caminhos de entrada ao mesmo tempo.
+- T-BE-05: depende da T-BE-22, que já **não** espera decisão — o ADR-0032 resolveu-a (o número de saltos mede-se, não se infere) e o código está escrito e verificado localmente. O que falta é uma medição contra a produção, que só o dono pode fazer: tem de iniciar sessão como `platform_admin` e chamar `GET /api/diagnostics/forwarding`. Passos em «Retomar aqui».
 - T-BE-07 (ZAP): não há ambiente de staging.
 - Gravação dos chips definitivos: depende do domínio próprio (o endereço é permanente). O procedimento e o código já estão prontos (ADR-0026).
 
 ## Problemas conhecidos e pontos por confirmar
 
-- **DEFEITO ABERTO (T-BE-22), encontrado a 2026-12-10 na primeira verificação de produção depois do deploy: os limites por IP não valem por cliente.** Pelo caminho do frontend, 250 pedidos à página pública em 13 segundos passam **todos**, sem um único 429; direto à API passam 224 antes de o limite engatar, ou seja cerca de 4 cestos de 60. O código está correto — o teste unitário do limite passa e o stack local em Docker devolve 429 — e o limitador funciona; o que está errado é a **chave**. O `clientIp(req)` devolve o IP de um proxy e não o do cliente, porque o `trust proxy` (`TRUST_PROXY_HOPS`) não corresponde à cadeia real. Afeta a regra 4, a metade por IP da regra 1 (a metade por email, que protege uma conta concreta, continua a funcionar) e a fiabilidade da deduplicação da regra 6. O ADR-0025 já aceitava isto no acesso direto ao Render; **pelo Vercel não está coberto e é o caminho dos utilizadores reais**. Precisa de uma decisão do dono entre acertar o `TRUST_PROXY_HOPS` no painel do Render ou passar a uma entrada única de confiança. Detalhe e critérios na T-BE-22 de `docs/requirements.md`.
+- **DEFEITO COM CORREÇÃO ESCRITA, À ESPERA DE MEDIÇÃO EM PRODUÇÃO (T-BE-22), encontrado a 2026-12-10 na primeira verificação de produção depois do deploy: os limites por IP não valem por cliente.** Pelo caminho do frontend, 250 pedidos à página pública em 13 segundos passam **todos**, sem um único 429; direto à API passam 224 antes de o limite engatar, ou seja cerca de 4 cestos de 60. O código está correto — o teste unitário do limite passa e o stack local em Docker devolve 429 — e o limitador funciona; o que está errado é a **chave**. O `clientIp(req)` devolve o IP de um proxy e não o do cliente, porque o `trust proxy` (`TRUST_PROXY_HOPS`) não corresponde à cadeia real. Afeta a regra 4, a metade por IP da regra 1 (a metade por email, que protege uma conta concreta, continua a funcionar) e a fiabilidade da deduplicação da regra 6. O ADR-0025 já aceitava isto no acesso direto ao Render; **pelo Vercel não está coberto e é o caminho dos utilizadores reais**. **Resolvido no código pelo ADR-0032**, que trocou a pergunta: em vez de escolher um número de saltos, mede-se o que a infraestrutura entrega. A razão é que a avaria é silenciosa (nada falha, os limites respondem 200 e passam a contar por proxy) e o erro tem dois sentidos opostos — um salto a menos torna o limite global, um salto a mais deixa o cliente escolher o seu IP, o que é pior. Falta só a medição em produção, que é do dono. Detalhe e critérios na T-BE-22 de `docs/requirements.md`.
+- **DEFEITO CORRIGIDO E VERIFICADO (T-BE-23), encontrado a 2026-12-10 ao tentar validar a T-BE-22 no stack local: nenhuma conta criada pelos scripts do stack local conseguia iniciar sessão.** O `docker-verificar.sh` falhava no primeiro login. Causa: `scripts/docker/criar-administrador.mjs` e `scripts/docker/verificar.mjs` criavam a conta só na rota de administração do Supabase Auth, com o papel no `app_metadata`; desde a migração 0007 (fase B do ADR-0027) o papel da sessão sai de `app.users`, e a migração 0006 é um preenchimento **único**, não um gatilho. Sem linha no espelho, o `SessionService` recusa a sessão e o login devolve 401 genérico. O stack local estava inutilizável desde essa migração, e nada o apanhava: o `pnpm test` não tem Auth e os testes de integração não têm GoTrue. O caminho normal da aplicação (convite por `MembersService.invite`) escreve o espelho e sempre esteve correto. Corrigido com `scripts/docker/espelho.mjs`, usado pelos dois scripts — e também no ramo da conta já existente, para destrancar uma conta que tenha ficado sem espelho. **Por confirmar em produção:** a conta atual foi espelhada pela 0006, mas uma conta nova criada por este caminho ficaria trancada.
 - Os endpoints marcados como «inferidos» no ADR-0004 e os pressupostos P-01 a P-08 de `docs/requirements.md` precisam de confirmação quando o backend for desenhado.
 - `apps/web/src/mocks/credentials.ts` tem palavras-passe e chaves TOTP fictícias (domínios `.test`): exceção feita linha a linha no gitleaks e mocks excluídos do Semgrep (ADR-0020).
 - Tailwind 4 exige browsers recentes (Safari 16.4, Chrome 111, Firefox 128).
@@ -120,7 +121,7 @@ Fase 5 (antes de gravar os chips definitivos):
 
 ## Decisões
 
-Ver `docs/adr/` (0001 a 0031). A estratégia de testes e a API simulada estão no ADR-0009; os códigos de erro da API simulada a confirmar pelo backend estão no complemento do ADR-0004. O ambiente local em Docker e as imagens de deploy estão no ADR-0029; os substitutos locais do Storage e do email, no ADR-0030; o arranque sem dados de demonstração, no ADR-0031.
+Ver `docs/adr/` (0001 a 0032). O número de saltos de proxy medido em vez de inferido está no ADR-0032. A estratégia de testes e a API simulada estão no ADR-0009; os códigos de erro da API simulada a confirmar pelo backend estão no complemento do ADR-0004. O ambiente local em Docker e as imagens de deploy estão no ADR-0029; os substitutos locais do Storage e do email, no ADR-0030; o arranque sem dados de demonstração, no ADR-0031.
 
 Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
 
@@ -129,6 +130,12 @@ Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
 - O tema é um store ao nível do módulo (`app/theme.ts`) sobre a única leitura de `localStorage` permitida (`shared/lib/theme-preference.ts`); o modo escuro é a classe `dark` em `<html>`.
 
 ## Alterações recentes
+
+- 2026-12-10 (segunda parte): **deploy manual, a cadeia de proxies medida em vez de inferida, e um defeito que trancava o stack local.**
+  - **`autoDeploy: false`** no `render.yaml`, a pedido do dono: nenhum merge em `main` chega a produção sozinho. Fica a dúvida de sempre sobre se o serviço vem do blueprint — se não vier, o interruptor verdadeiro é no painel.
+  - **ADR-0032 e T-BE-22.** Em vez de acertar o `TRUST_PROXY_HOPS` por dedução (a hipótese era 3, a partir da contagem dos cestos), trocou-se a pergunta: o número de saltos é propriedade da infraestrutura, muda sem aviso, e a avaria é **silenciosa**. Pior: o erro tem dois sentidos opostos — um salto a menos torna o limite global, um salto a mais deixa o cliente escolher o seu IP. Passou a medir-se, com `GET /api/diagnostics/forwarding` (só `platform_admin`, permissão nova `platform.diagnostics`). 19 testes novos, e a semântica do `proxy-addr` ficou fixada por testes com pedidos reais — era conhecimento que vivia só numa tabela do ADR-0025, à mercê de uma atualização do Express.
+  - **T-BE-23, encontrado por acidente ao validar o ponto anterior no stack local:** `criar-administrador.mjs` e `verificar.mjs` criavam contas que **não conseguiam iniciar sessão**. Desde a migração 0007 o papel da sessão sai de `app.users`, e a 0006 é um preenchimento único, não um gatilho: sem linha no espelho o login dá 401 genérico. O stack local estava inutilizável desde essa migração e nada o apanhava — o `pnpm test` não tem Auth e os testes de integração não têm GoTrue. Corrigido com `scripts/docker/espelho.mjs`; `docker-verificar.sh` voltou a passar de ponta a ponta (97).
+  - **Diagnóstico da evolução para plataforma empresarial** pedida pelo dono: oito conflitos com o `CLAUDE.md` identificados (clientes particulares sem lugar no modelo; o `or is_platform_admin` nas políticas RLS, que é uma camada só; a matriz de permissões compilada no código; domínio próprio contra o ADR-0026; pagamentos fora da stack; formulários públicos contra as regras 6 e 7; redireções contra a regra 4; e o `autoDeploy`, já corrigido). Decidido tratar os particulares como organizações de um. **Nada implementado.**
 
 - 2026-12-10: **Merge do PR #17, primeiro deploy do pipeline completo, e um defeito real encontrado na verificação de produção.**
   - **Merge feito** com merge commit (`a42ad71`), não squash: os 25 commits são um por tarefa e um squash perdia esse histórico. O CI correu outra vez no `main` e ficou verde.
@@ -456,12 +463,12 @@ Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
 
 ## Estado dos testes
 
-Verificado a 2026-12-09; as linhas que não dizem a data são da verificação de 2026-12-08 e não foram
-repetidas desde então (o stack em Docker e o gitleaks em contentor, que precisam dos dois de pé).
-- `pnpm -r typecheck`: sem erros (2026-12-09, 3 pacotes).
-- `pnpm lint`: sem erros nem avisos (2026-12-09).
-- `pnpm test`: **676 testes a passar** (91 em `packages/shared`, 372 em `apps/web`, 213 em `apps/api`; mais 46 de integração ignorados sem `DB_INTEGRATION=1`). Verificado a 2026-12-09. O «619» aqui registado a 2026-12-08 era o estado antes da T-BE-20 e da T-BE-21.
-- `scripts/docker-local.sh`: **11 verificações a passar** e o stack completo de pé. `scripts/docker-verificar.sh`: **99 verificações funcionais a passar**, duas execuções seguidas, com as três do bloco da base de dados confirmadas por mutação. Verificado à mão por `curl` e no browser: login (cookies HttpOnly, refresh restrito a `/api/auth`), fluxo completo do MFA contra o GoTrue real, RBAC (403 cruzado), isolamento entre empresas (404), página pública sem o contacto privado, cartão bloqueado com 404 neutro, e nenhum erro de consola no painel.
+Verificado a 2026-12-10; as linhas que não dizem a data são de verificações anteriores e não foram
+repetidas desde então (o gitleaks em contentor e os e2e).
+- `pnpm typecheck`: sem erros (2026-12-10, 3 pacotes).
+- `pnpm lint`: sem erros nem avisos (2026-12-10). **É na raiz**, não `pnpm -r lint`: o `packages/shared` não tem esse script e o recursivo falha logo ali.
+- `pnpm -r test`: **695 testes a passar** (91 em `packages/shared`, 372 em `apps/web`, 232 em `apps/api`; mais 46 de integração ignorados sem `DB_INTEGRATION=1`). Verificado a 2026-12-10. Os 19 novos são do módulo `diagnostics` (13 fixam a semântica do `trust proxy` com pedidos reais, 6 a autorização por papel).
+- `scripts/docker-local.sh`: **11 verificações a passar** e o stack completo de pé (2026-12-10). `scripts/docker-verificar.sh`: **97 verificações funcionais a passar** (2026-12-10). **Estava a falhar no primeiro login desde a migração 0007** e ninguém o sabia — ver T-BE-23; voltou a correr de ponta a ponta depois da correção. Inclui 4 verificações novas do `GET /api/diagnostics/forwarding`: 403 ao `company_editor`, 200 ao `platform_admin`, a cadeia devolvida sem filtragem, e uma cadeia forjada que não é tomada como IP do cliente.
 - gitleaks 8.30.1 (em contentor): 8 ocorrências, **todas em ficheiros ignorados pelo Git** (`.docker/env` e `apps/web/dist/`); zero no que seria commitado.
 - `pnpm --filter @nfc-business/web test:e2e`: **54 execuções a passar** (27 testes × `desktop` e `mobile-360`), contra o build com a CSP de produção.
 - Builds: web com o orçamento do bundle (página pública ~77 KB gzip, abaixo de 100 KB) e api (`dist/server.cjs`, que arranca e responde em JSON).
@@ -474,7 +481,69 @@ repetidas desde então (o stack em Docker e o gitleaks em contentor, que precisa
 
 ## Registo de continuidade
 
-### Retomar aqui (sessão de 2026-12-10, Mac novo)
+### Retomar aqui (sessão de 2026-12-10, Mac novo — segunda parte)
+
+**Última tarefa: T-BE-22 (correção escrita e verificada em local) e T-BE-23 (defeito novo, corrigido).**
+
+**Estado exato.** `main` em `a20700e` mais o trabalho desta sessão, **por commitar**. Em produção corre
+a fase B do ADR-0027 e as 26 verificações de borda do `check-production.sh` passam. O stack local voltou
+a funcionar: `docker-verificar.sh` dá **97 verificações funcionais**, o que não acontecia desde a
+migração 0007 (ver T-BE-23). Testes: 695 (91 shared, 232 api, 372 web), typecheck e lint limpos.
+
+**O que foi feito nesta sessão:**
+1. **Deploy automático desligado** (`autoDeploy: false` no `render.yaml`), como o dono pediu: nenhum
+   merge em `main` chega a produção sozinho. **Atenção:** se o serviço do Render não vier do blueprint,
+   isto não tem efeito nenhum e o interruptor verdadeiro está no painel (Settings → Build & Deploy →
+   Auto-Deploy → Off). É a mesma dúvida do `TRUST_PROXY_HOPS`, e o indício é forte: o `render.yaml`
+   define `'2'` e em produção vale 1.
+2. **T-BE-22 resolvida no código, pelo ADR-0032.** A pergunta mudou: em vez de escolher um número de
+   saltos por dedução, mede-se o que a infraestrutura entrega. Razão — a avaria é **silenciosa** e o
+   erro tem dois sentidos opostos: um salto a menos torna o limite global, um salto a mais deixa o
+   cliente escolher o seu IP, o que é pior. Ficheiros novos em `apps/api/src/diagnostics/`, permissão
+   nova `platform.diagnostics` (só `platform_admin`), 19 testes, e a semântica do `proxy-addr` passou
+   a estar fixada por testes com pedidos reais — era conhecimento que vivia só numa tabela do ADR-0025.
+3. **T-BE-23, defeito novo encontrado ao tentar validar o ponto 2 em local:** os scripts do stack local
+   criavam contas que **não conseguiam iniciar sessão**, desde a migração 0007. Corrigido com
+   `scripts/docker/espelho.mjs`. Detalhe em «Problemas conhecidos».
+
+**O que falta, por ordem — os três primeiros são do dono:**
+1. **Iniciar sessão em produção e confirmar que entra.** Inalterado e ainda a pendência mais importante:
+   é o risco da fase B do ADR-0027. A linha do espelho foi verificada por consulta direta ao Supabase a
+   2026-12-09, por isso a expectativa é que entre sem nada de especial. **Se não entrar:** reverter o
+   deploy no Render para a versão anterior; as migrações **não** precisam de ser desfeitas.
+2. **Medir a cadeia de proxies e fechar a T-BE-22.** Depois de entrar, com a sessão de `platform_admin`:
+
+   ```
+   GET https://nfcproject-zeta.vercel.app/api/diagnostics/forwarding
+   ```
+
+   Usar o `recommendedHops` da resposta como `TRUST_PROXY_HOPS` — no painel do Render **e** no
+   `render.yaml` — e redeployar. Confirmar com o mesmo pedido mais `-H 'X-Forwarded-For: 1.2.3.4'`: o
+   `resolvedIp` tem de continuar a ser o IP real. Se devolver `1.2.3.4`, o número está um salto acima do
+   real e a cadeia é forjável — descer um. Fechar com
+   `bash scripts/check-production.sh --rate-limits`: os aceites têm de ser ~60 e não ~250.
+3. **Confirmar o interruptor do deploy automático no painel do Render** (ponto 1 do que foi feito).
+4. Resto das pendências do dono, inalteradas: cópia de segurança fora do Mac e primeiro teste de
+   restauro (critério 3 da T-BE-09), contactos e simulação do plano de incidentes (T-BE-10), proteger
+   o `main` no GitHub, alertas do Dependabot, «After CI Checks Pass» no Render, e os modelos de email
+   e Redirect URLs no Supabase Auth.
+
+**Depois disto, a evolução pedida pelo dono a 2026-12-10** (plataforma empresarial: controlo global,
+inventário, encomendas, serviços configuráveis, verificação, campanhas, oportunidades). O diagnóstico
+está feito e os oito conflitos com o `CLAUDE.md` estão identificados; a decisão tomada foi tratar os
+clientes particulares como organizações de um (coluna `kind` em `app.companies`), por ser uma migração
+não destrutiva que não toca na RLS. Primeira tarefa da fase 1: **T-BE-24** (a numeração subiu, porque a
+T-BE-23 ficou para o defeito do espelho). **Nada disso começou.**
+
+**Como verificar em local**: `bash scripts/test-migrations.sh` (44 verificações, 9 migrações);
+`pnpm -r test` (695); `pnpm typecheck` e `pnpm lint` (o lint é na raiz, **não** `pnpm -r lint`: o
+`packages/shared` não tem esse script). Com Docker: `bash scripts/docker-local.sh` e
+`bash scripts/docker-verificar.sh` (97). Contra produção: `bash scripts/check-production.sh` (26 OK) e
+`--rate-limits` (3 falhas conhecidas até o ponto 2 fechar).
+
+---
+
+### Sessão anterior (2026-12-10, primeira parte)
 
 **Última tarefa: T-BE-13, verificação da borda em produção — e um defeito aberto, a T-BE-22.**
 
