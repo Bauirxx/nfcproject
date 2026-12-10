@@ -20,6 +20,8 @@ export const PERMISSIONS = [
   'analytics.filterByCompany',
   'audit.view',
   'account.manage',
+  /** Diagnóstico de infraestrutura (cadeia de proxies). Só o operador da plataforma (ADR-0032). */
+  'platform.diagnostics',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -32,6 +34,7 @@ const MATRIX: Record<Role, readonly Permission[]> = {
     'analytics.filterByCompany',
     'audit.view',
     'account.manage',
+    'platform.diagnostics',
   ],
   company_admin: [
     'dashboard.view',

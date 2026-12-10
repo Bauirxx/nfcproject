@@ -384,10 +384,38 @@ try {
     ['/api/members', 403],
     ['/api/companies', 403],
     ['/api/audit', 403],
+    // Diagnóstico de infraestrutura: só o operador da plataforma (ADR-0032).
+    ['/api/diagnostics/forwarding', 403],
   ]) {
     const { status } = await editor.pedir(rota);
     igual(status, esperado, `GET ${rota} -> ${esperado}`);
   }
+
+  // E ao operador responde, com a cadeia que a aplicação vê. É esta a ferramenta que fixa o
+  // TRUST_PROXY_HOPS por medição em cada ambiente, em vez de o deixar inferido (ADR-0032, T-BE-22).
+  const cadeia = await plataforma.pedir('/api/diagnostics/forwarding');
+  igual(cadeia.status, 200, 'GET /api/diagnostics/forwarding -> 200 para o platform_admin');
+  certo(
+    typeof cadeia.dados?.configuredHops === 'number' && typeof cadeia.dados?.recommendedHops === 'number',
+    'e devolve os saltos configurados e os recomendados',
+  );
+  certo(Array.isArray(cadeia.dados?.forwardedFor), 'e o X-Forwarded-For como foi recebido');
+
+  // O nginx do stack local põe um proxy à frente da aplicação, por isso a cadeia tem de ter uma entrada
+  // e o IP resolvido tem de vir do cabeçalho — se viesse da ligação, o número de saltos estaria errado
+  // também aqui e os limites por IP não valeriam nada no ambiente local.
+  const forjado = await plataforma.pedir('/api/diagnostics/forwarding', {
+    cabecalhos: { 'X-Forwarded-For': '1.2.3.4' },
+  });
+  igual(forjado.status, 200, 'com uma cadeia forjada, continua a responder');
+  certo(
+    forjado.dados?.forwardedFor?.includes('1.2.3.4'),
+    'e mostra a entrada forjada no cabeçalho, sem a filtrar',
+  );
+  certo(
+    forjado.dados?.resolvedIp !== '1.2.3.4',
+    'mas não a toma como IP do cliente: o número de saltos não está acima do real',
+  );
 
   // ------------------------------------------------------------------------------------------------
   secao('4. MFA TOTP de ponta a ponta, contra o Supabase Auth real (regra 1)');

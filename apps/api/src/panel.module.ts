@@ -6,6 +6,7 @@ import { CardsController } from './cards/cards.controller';
 import { CompaniesController } from './companies/companies.controller';
 import { ContactSendingService } from './contact-sending/contact-sending.service';
 import { ContactSharesController, UnsubscribeController } from './contact-sending/contact-shares.controller';
+import { DiagnosticsController } from './diagnostics/diagnostics.controller';
 import { PublicCardService } from './public/public-card.service';
 import { MembersController } from './members/members.controller';
 import { MembersService } from './members/members.service';
@@ -14,7 +15,7 @@ import { ImageProcessorService } from './uploads/image-processor.service';
 import { UploadsController } from './uploads/uploads.controller';
 import { UploadsService } from './uploads/uploads.service';
 
-/** Endpoints autenticados do painel (módulos analytics, audit, cards, companies, contact-sending, members, profiles e uploads). */
+/** Endpoints autenticados do painel (módulos analytics, audit, cards, companies, contact-sending, diagnostics, members, profiles e uploads). */
 @Module({
   controllers: [
     AnalyticsController,
@@ -22,6 +23,7 @@ import { UploadsService } from './uploads/uploads.service';
     CardsController,
     CompaniesController,
     ContactSharesController,
+    DiagnosticsController,
     MembersController,
     ProfilesController,
     UnsubscribeController,

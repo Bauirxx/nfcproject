@@ -113,7 +113,12 @@ export const envSchema = z.object({
   IP_HASH_SECRET: z.string().min(32, 'too_short').optional(),
   /**
    * Número de proxies de confiança à frente do backend (`trust proxy` do Express), para obter o IP real do
-   * visitante nos limites e no hash. Vercel -> Render = 2; ligação direta ao Render = 1 (ADR-0014).
+   * visitante nos limites e no hash.
+   *
+   * O valor tem de ser **igual ao número de entradas que o `X-Forwarded-For` traz num pedido honesto** pelo
+   * caminho do edge. Um salto a menos faz os limites contarem por proxy e não por visitante (T-BE-22); um
+   * salto a mais deixa o cliente escolher o seu IP (ADR-0025). Não é inferível do código — mede-se em cada
+   * ambiente com `GET /api/diagnostics/forwarding` (ADR-0032) e confirma-se com `scripts/check-production.sh`.
    */
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
   /** Origem pública do frontend (por exemplo https://nfc-business.vercel.app), usada no link do VCF. */

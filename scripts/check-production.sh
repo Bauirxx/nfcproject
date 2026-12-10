@@ -173,6 +173,13 @@ if [ "$RATE_LIMITS" = '1' ]; then
       "$([ "$ACEITES" -le "$TETO" ] && echo 1 || echo 0)" \
       "passaram $ACEITES, ou seja cerca de $(( (ACEITES + 59) / 60 )) cestos de 60"
   done
+  if [ "$ACEITES" -gt "$TETO" ]; then
+    echo
+    echo '   Para corrigir, meça a cadeia de proxies em vez de adivinhar o número (ADR-0032):'
+    echo "     curl -sS -b <cookies de platform_admin> $FRONTEND/api/diagnostics/forwarding"
+    echo '   Use o recommendedHops da resposta como TRUST_PROXY_HOPS (painel do Render E render.yaml) e'
+    echo "   confirme repetindo com -H 'X-Forwarded-For: 1.2.3.4': o resolvedIp tem de ser o IP real."
+  fi
 else
   echo
   echo '8. Limites de pedidos: ignorado (corra com --rate-limits para verificar)'
