@@ -4,9 +4,10 @@ Arquitetura (CLAUDE.md): **backend no Render**, **frontend no Vercel**. O fronte
 sua própria origem (Vercel) e o Vercel reencaminha esses pedidos para o backend no Render (um *rewrite*),
 por isso para o browser tudo é a mesma origem e os cookies de sessão funcionam sem CORS.
 
-> **Estado atual:** o backend tem a autenticação (login, logout, sessão), o health e a página pública
-> (cartão, VCF e eventos, ligados à base de dados). Os ecrãs do painel que dependem de outros endpoints
-> (cartões, perfis, etc.) ainda dão erro, porque esses endpoints ainda não foram construídos.
+> **Estado atual (2026-11-20):** todos os endpoints do contrato existem no backend real — autenticação e MFA,
+> empresas, membros (incluindo a reposição do MFA), cartões, perfis, uploads, envio de contacto, estatísticas,
+> auditoria e página pública. O que falta é configuração no Supabase (modelos de email e Redirect URLs, secções 4
+> e 5) e o domínio próprio com SPF, DKIM e DMARC, sem o qual o email a destinatários reais não sai.
 
 ## 1. Backend no Render
 
@@ -63,6 +64,77 @@ O envio de emails do Supabase tem um limite baixo de mensagens por hora. Para pr
 3. Para testes, o remetente por defeito (`onboarding@resend.dev`) só entrega no email da conta Resend. Para produção:
    - verifique um domínio no Resend (SPF, DKIM e DMARC);
    - defina `EMAIL_FROM`, por exemplo `NFC Business <contacto@o-seu-dominio>`.
+
+## 7. Migrações pendentes e o espelho de `app.users` (ADR-0027, fase A)
+
+**Atalho:** `supabase/aplicar-pendentes.sql` junta, por ordem, as três migrações que faltam aplicar
+(`0001` corrigida, `0005` e `0006`). Abra o SQL Editor, cole o ficheiro inteiro e carregue em Run; depois
+siga do ponto 2. As três são idempotentes — aplicar duas vezes não faz diferença. Testado a 2026-12-04
+contra um cluster com o estado da produção (a `0001` antiga mais a `0002` a `0004`).
+
+Uma a uma, se preferir:
+
+1. No SQL Editor, aplique `supabase/migrations/0005_audit_mfa_reset.sql` (sem ela a reposição do MFA fica
+   sem registo de auditoria) e depois `0006_espelho_de_users.sql`. A 0006 não muda comportamento
+   nenhum: alinha a tabela `app.users` com o papel e a empresa que estão no Supabase Auth. Reaplique
+   também a `0001_foundation.sql`, que foi corrigida (idempotente, e as políticas já nascem restritas ao
+   `app_backend` em vez de serem corrigidas pela 0002).
+2. **Leia o relatório** que aparece no fim. Cada linha é uma conta que precisa de uma decisão sua:
+   - *sem papel* ou *papel desconhecido*: essa conta não consegue iniciar sessão. Ou lhe atribui um
+     papel, ou apaga-a.
+   - *empresa do app_metadata não existe*: a conta ficou sem empresa. Associe-a à empresa certa.
+   - *papel que precisa de empresa, mas a conta não tem nenhuma*: idem.
+3. Vazio é o ideal: significa que todas as contas que conseguem entrar estão espelhadas.
+
+Antes de mudar alguma coisa nas migrações, corra `scripts/test-migrations.sh`: aplica todas a um
+PostgreSQL limpo e descartável, duas vezes, e verifica a regra 3 (RLS em todas as tabelas, políticas só
+para o `app_backend`, `app_backend` sem BYPASSRLS). O CI faz o mesmo no job `migrations`.
+
+## 8. Verificar a borda depois de cada deploy (ADR-0025)
+
+```sh
+scripts/check-production.sh
+```
+
+Faz 26 verificações contra o ambiente publicado, só com pedidos de leitura: cabeçalhos de segurança
+(regra 9) **pelos dois caminhos** — pelo Vercel e diretamente no Render —, CORS fechado, redireção de
+`http://`, resposta neutra da página pública com `noindex` (regra 4), ausência de stack traces, 401 nos
+endpoints do painel sem sessão, `TRACE` recusado e o limite de 100 KB no corpo (regra 7). Sai com 1 se
+alguma falhar.
+
+Com `--rate-limits` acrescenta os testes que disparam o 429 de propósito — podem gerar alertas de picos
+(regra 11), por isso use-os em staging ou quando estiver à espera do alerta.
+
+Porque é que verifica os dois caminhos: os cabeçalhos do `vercel.json` **substituem** os do backend nas
+respostas que passam pelo edge, e o serviço do Render também é público. Os dois conjuntos têm de ser
+seguros por si sós. Pela mesma razão, o IP do cliente não é uma identidade de confiança no caminho
+direto: ver o ADR-0025 antes de criar qualquer limite novo por IP.
+
+## Antes de publicar: correr o stack em Docker
+
+Desde o ADR-0029 há uma forma de experimentar a plataforma inteira em local, **com login**, antes de
+tocar na produção:
+
+```sh
+scripts/docker-local.sh      # http://127.0.0.1:8080
+```
+
+Levanta PostgreSQL, Supabase Auth (GoTrue) a sério, o backend e o frontend com a CSP de produção, e no
+fim corre 11 verificações. Vale a pena fazer isto antes de um deploy: apanha o que os testes não apanham
+(a CSP a bloquear algo, um caminho de asset errado, o `index.html` em modo SPA, uma variável de ambiente
+em falta). Ver [docker.md](docker.md).
+
+## As imagens Docker como alternativa ao build no painel
+
+`docker/api.Dockerfile` e `docker/web.Dockerfile` produzem o mesmo artefacto em qualquer máquina e no CI
+(job *Imagens Docker*). A imagem do backend traz a versão do Node, o comando de arranque, o `HEALTHCHECK`
+e `NODE_ENV=production`, o que elimina o `buildCommand` e o `startCommand` escritos à mão no painel.
+
+**O deploy atual continua a ser o descrito acima** (Render com `render.yaml`, Vercel com `vercel.json`):
+trocar o caminho do deploy é uma decisão à parte e não se faz no mesmo passo que a mudança do ambiente
+local — se algo quebrar, não se sabe qual dos dois foi. Quando se trocar, no Render é
+*New → Web Service → Docker* com `dockerfilePath: docker/api.Dockerfile`, e as mesmas variáveis de
+ambiente do `render.yaml` (menos `NODE_VERSION`, que passa a vir da imagem).
 
 ## Notas
 

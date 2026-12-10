@@ -15,6 +15,7 @@ import {
   type Company,
   type CompanyCreateRequest,
   type CompanyList,
+  type CompanyStatus,
   type CompanyUpdateRequest,
 } from '@nfc-business/shared/schemas';
 import { isHexColor } from '@nfc-business/shared/validators';
@@ -35,12 +36,13 @@ interface CompanyRow {
   contact_email: string;
   logo_url: string | null;
   brand: unknown;
+  status: string;
   created_at: Date;
   cards_count: number;
   members_count: number;
 }
 
-const SELECT = `select c.id, c.name, c.contact_email, c.logo_url, c.brand, c.created_at,
+const SELECT = `select c.id, c.name, c.contact_email, c.logo_url, c.brand, c.status, c.created_at,
   (select count(*)::int from app.cards k where k.company_id = c.id) as cards_count,
   (select count(*)::int from app.users u where u.company_id = c.id) as members_count
   from app.companies c`;
@@ -48,6 +50,9 @@ const SELECT = `select c.id, c.name, c.contact_email, c.logo_url, c.brand, c.cre
 export function toCompany(row: CompanyRow): Company {
   const brand = typeof row.brand === 'object' && row.brand !== null ? (row.brand as Record<string, unknown>) : {};
   const color = (value: unknown, fallback: string) => (typeof value === 'string' && isHexColor(value) ? value : fallback);
+  // Se a base de dados tiver algo fora do enum, trata-se como `active` para não bloquear as listagens
+  // (o schema valida; o fallback aqui é defesa em profundidade no sentido oposto).
+  const status: CompanyStatus = row.status === 'inactive' ? 'inactive' : 'active';
   return {
     id: row.id,
     name: row.name,
@@ -57,6 +62,7 @@ export function toCompany(row: CompanyRow): Company {
       primaryColor: color(brand.primaryColor, DEFAULT_BRAND.primaryColor),
       accentColor: color(brand.accentColor, DEFAULT_BRAND.accentColor),
     },
+    status,
     cardsCount: row.cards_count,
     membersCount: row.members_count,
     createdAt: row.created_at.toISOString(),
@@ -125,7 +131,7 @@ export class CompaniesController {
     @Req() req: AuthedRequest,
   ): Promise<Company> {
     const user = requirePermission(req, 'companies.manage');
-    const company = await this.database.withContext(dbContextOf(user), async (db) => {
+    const { company, statusBefore } = await this.database.withContext(dbContextOf(user), async (db) => {
       const current = await this.findOr404(db, id);
       // `null` remove o logótipo; um fileId usa a imagem já processada; omitido mantém o atual.
       const logoUrl =
@@ -139,17 +145,35 @@ export class CompaniesController {
             set name = coalesce($2, name),
                 contact_email = coalesce($3, contact_email),
                 brand = coalesce($4::jsonb, brand),
-                logo_url = $5
+                logo_url = $5,
+                status = coalesce($6, status)
           where id = $1`,
-        [id, body.name ?? null, body.contactEmail ?? null, body.brand ? JSON.stringify(body.brand) : null, logoUrl],
+        [
+          id,
+          body.name ?? null,
+          body.contactEmail ?? null,
+          body.brand ? JSON.stringify(body.brand) : null,
+          logoUrl,
+          body.status ?? null,
+        ],
       );
-      return this.findOr404(db, id);
+      return { company: await this.findOr404(db, id), statusBefore: current.status };
     });
-    await this.audit.record({
-      action: 'company.updated',
-      actor: { ...auditActorOf(user), companyId: company.id },
-      target: company.name,
-    });
+    // Mudança de estado tem auditoria própria, com os dois valores nos metadados (T-BE-21).
+    if (body.status !== undefined && body.status !== statusBefore) {
+      await this.audit.record({
+        action: 'company.status_changed',
+        actor: { ...auditActorOf(user), companyId: company.id },
+        target: company.name,
+        metadata: { from: statusBefore, to: company.status },
+      });
+    } else {
+      await this.audit.record({
+        action: 'company.updated',
+        actor: { ...auditActorOf(user), companyId: company.id },
+        target: company.name,
+      });
+    }
     return company;
   }
 

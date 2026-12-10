@@ -1,5 +1,4 @@
 import { CARD_TRANSITIONS, type CardAction } from '@nfc-business/shared/constants';
-import { buildCardUrl } from '@nfc-business/shared/links';
 import type { Card as CardModel } from '@nfc-business/shared/schemas';
 import { ArrowLeft, Copy } from 'lucide-react';
 import { useState } from 'react';
@@ -56,8 +55,8 @@ export function CardDetailPage() {
   }
 
   const data = card.data;
-  const origin = typeof window === 'undefined' ? '' : window.location.origin;
-  const chipUrl = buildCardUrl(origin, data.token) ?? '';
+  // Vem do servidor (`PUBLIC_APP_URL`), nunca do `window.location`: ver ADR-0026.
+  const chipUrl = data.chipUrl ?? '';
   const transitions = CARD_TRANSITIONS[data.status];
 
   function runAction(next: CardAction) {

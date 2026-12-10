@@ -1,0 +1,191 @@
+# Stack local completo do NFC Business (ADR-0029). Ponto de entrada: `scripts/docker-local.sh`.
+#
+# O compose precisa de `--env-file .docker/env` para as substituições; o script trata disso.
+# À mão:  docker compose --env-file .docker/env up -d
+#
+# Nenhum segredo aqui: as passwords e as chaves JWT são geradas por máquina em `.docker/env`, que está
+# no .gitignore (CLAUDE.md, regra 9). As imagens estão fixadas por digest, como as Actions no CI (regra 10).
+#
+#   db       PostgreSQL 17 com os papéis do Supabase e a RLS ligada  (127.0.0.1:54322)
+#   auth     Supabase Auth (GoTrue): login, refresh, MFA TOTP e convites
+#   gateway  nginx a servir /auth/v1 — é o SUPABASE_URL do backend     (127.0.0.1:54321)
+#   migrate  aplica supabase/migrations/*.sql e termina
+#   api      o backend NestJS, a partir de docker/api.Dockerfile       (127.0.0.1:3000)
+#   web      o build do Vite servido por nginx com a CSP de produção   (127.0.0.1:8080)
+#
+# As portas publicam-se só em 127.0.0.1: nada disto fica visível na rede local.
+
+name: nfc-business
+
+services:
+  db:
+    image: postgres:17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?falta em .docker/env}
+      APP_BACKEND_PASSWORD: ${APP_BACKEND_PASSWORD:?falta em .docker/env}
+      AUTH_ADMIN_PASSWORD: ${AUTH_ADMIN_PASSWORD:?falta em .docker/env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      # Corre uma vez, na criação do volume: papéis, extensões e o schema `auth`.
+      - ./docker/db-init:/docker-entrypoint-initdb.d:ro
+      - ./supabase/migrations:/migrations:ro
+    ports:
+      - '127.0.0.1:54322:5432'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres -d postgres']
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  auth:
+    image: supabase/gotrue:v2.199.0@sha256:85c8323c05854ba911a8b2968c513e7e1b4cf7ebf75a30124ae923e7127cf01f
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      PORT: 9999
+      API_EXTERNAL_URL: http://127.0.0.1:54321
+      GOTRUE_DB_DRIVER: postgres
+      # `sslmode=disable`: rede privada do compose. O PostgreSQL local não serve TLS.
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${AUTH_ADMIN_PASSWORD:?}@db:5432/postgres?search_path=auth&sslmode=disable
+      GOTRUE_SITE_URL: ${PUBLIC_APP_URL:-http://127.0.0.1:8080}
+      GOTRUE_URI_ALLOW_LIST: http://127.0.0.1:8080/*,http://127.0.0.1:5173/*,http://localhost:8080/*,http://localhost:5173/*
+      # Regra 1: não há registo público — os utilizadores entram por convite.
+      GOTRUE_DISABLE_SIGNUP: 'true'
+      GOTRUE_JWT_SECRET: ${JWT_SECRET:?falta em .docker/env}
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      # Regra 1: access token de 15 minutos.
+      GOTRUE_JWT_EXP: '900'
+      # Regra 1: mínimo de 12 caracteres. A verificação contra passwords vazadas é do backend.
+      GOTRUE_PASSWORD_MIN_LENGTH: '12'
+      # Regra 1: MFA TOTP obrigatório para administradores.
+      GOTRUE_MFA_ENABLED: 'true'
+      GOTRUE_MFA_TOTP_ENROLL_ENABLED: 'true'
+      GOTRUE_MFA_TOTP_VERIFY_ENABLED: 'true'
+      GOTRUE_MFA_MAX_ENROLLED_FACTORS: '10'
+      # Sem SMTP local: os convites e as recuperações confirmam-se sozinhos e o link fica no log.
+      GOTRUE_MAILER_AUTOCONFIRM: 'true'
+      GOTRUE_LOG_LEVEL: info
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:9999/health || exit 1']
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  gateway:
+    image: nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+    restart: unless-stopped
+    depends_on:
+      auth:
+        condition: service_healthy
+    volumes:
+      - ./docker/supabase-gateway.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - '127.0.0.1:54321:8000'
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:8000/health || exit 1']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Aplica as migrações e termina. Espera que o GoTrue tenha criado `auth.users`: a migração 0006
+  # espelha essa tabela em `app.users` e falharia sem ela.
+  migrate:
+    image: postgres:17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0
+    depends_on:
+      db:
+        condition: service_healthy
+      auth:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - ./supabase/migrations:/migrations:ro
+    entrypoint: ['/bin/sh', '-eu', '-c']
+    command:
+      - |
+        tentativa=0
+        until psql -h db -U postgres -d postgres -tAc 'select 1 from auth.users limit 1' >/dev/null 2>&1; do
+          tentativa=$$((tentativa + 1))
+          [ "$$tentativa" -lt 60 ] || { echo 'auth.users nao apareceu: o GoTrue nao migrou' >&2; exit 1; }
+          sleep 1
+        done
+        for ficheiro in /migrations/*.sql; do
+          printf '  %-45s' "$$(basename "$$ficheiro")"
+          psql -h db -U postgres -d postgres -v ON_ERROR_STOP=1 -q -f "$$ficheiro" >/dev/null
+          echo 'ok'
+        done
+        echo 'Migracoes aplicadas.'
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    image: nfc-business/api:local
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      gateway:
+        condition: service_healthy
+    environment:
+      # A imagem traz NODE_ENV=production para o deploy; aqui é desenvolvimento, que é o que permite
+      # o DATABASE_SSL=disable abaixo (em produção o arranque recusa essa combinação).
+      NODE_ENV: development
+      PORT: '3000'
+      DATABASE_URL: postgresql://app_backend:${APP_BACKEND_PASSWORD:?}@db:5432/postgres
+      # Rede privada do compose, não loopback: tem de ser declarado (ADR-0029).
+      DATABASE_SSL: disable
+      SUPABASE_URL: http://gateway:8000
+      SUPABASE_ANON_KEY: ${ANON_KEY:?falta em .docker/env}
+      SUPABASE_SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY:?falta em .docker/env}
+      IP_HASH_SECRET: ${IP_HASH_SECRET:?falta em .docker/env}
+      # Origem que o CsrfGuard aceita (regra 7). 8080 é o contentor do frontend; para trabalhar com o
+      # Vite no host, pôr PUBLIC_APP_URL=http://127.0.0.1:5173 em .docker/env e refazer este serviço.
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://127.0.0.1:8080}
+      # Um proxy à frente: o nginx do serviço `web`.
+      TRUST_PROXY_HOPS: '1'
+      # Substitutos locais do Storage e do Resend (ADR-0030). As duas variáveis são recusadas no arranque
+      # com NODE_ENV=production, por isso não há como seguirem para o deploy por distração.
+      # Por omissão, os substitutos locais. Para correr como foi desenhado (ADR-0031), ponha em
+      # `.docker/env`: UPLOADS_DRIVER=supabase com SUPABASE_STORAGE_URL e
+      # SUPABASE_STORAGE_SERVICE_ROLE_KEY, e EMAIL_TRANSPORT=resend com RESEND_API_KEY.
+      UPLOADS_DRIVER: ${UPLOADS_DRIVER:-local}
+      UPLOADS_LOCAL_DIR: /dados/uploads
+      EMAIL_TRANSPORT: ${EMAIL_TRANSPORT:-ficheiro}
+      EMAIL_LOCAL_DIR: /dados/emails
+      # Projeto Supabase só para o Storage: o Auth continua a ser o GoTrue do compose (ADR-0031).
+      SUPABASE_STORAGE_URL: ${SUPABASE_STORAGE_URL:-}
+      SUPABASE_STORAGE_SERVICE_ROLE_KEY: ${SUPABASE_STORAGE_SERVICE_ROLE_KEY:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-NFC Business <onboarding@resend.dev>}
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
+    volumes:
+      # Montagens no projeto, não volumes anónimos: as imagens e os emails ficam à vista em `.docker/`,
+      # que está no `.gitignore`. Os emails abrem-se no browser a partir daqui.
+      - ./.docker/uploads:/dados/uploads
+      - ./.docker/emails:/dados/emails
+    ports:
+      - '127.0.0.1:3000:3000'
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+    image: nfc-business/web:local
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - '127.0.0.1:8080:8080'
+
+volumes:
+  db-data:

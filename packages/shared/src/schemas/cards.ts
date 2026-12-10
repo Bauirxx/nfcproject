@@ -18,6 +18,14 @@ export const cardSchema = z.object({
   label: z.string(),
   /** Token público de 128 bits. O URL a gravar no chip é `<origem>/c/<token>`. */
   token: z.string(),
+  /**
+   * O endereço a gravar no chip, montado pelo SERVIDOR com a origem pública configurada
+   * (`PUBLIC_APP_URL`). Não é derivado no cliente de propósito: a gravação do chip é irreversível e,
+   * com `window.location.origin`, o painel aberto num preview do Vercel ou em `localhost` mostraria um
+   * endereço que deixaria o cartão físico inútil (ADR-0026). `null` quando a origem não está
+   * configurada — nesse caso não se grava nada.
+   */
+  chipUrl: z.string().nullable(),
   status: cardStatusSchema,
   profileId: idSchema.nullable(),
   profileName: z.string().nullable(),

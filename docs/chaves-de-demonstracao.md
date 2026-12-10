@@ -1,8 +1,8 @@
 # Chaves de demonstração
 
-O projeto ainda não usa nenhuma chave real: não há `.env`, chaves de API nem credenciais do Supabase ou de email. Tudo o que está aqui é fictício (domínios `.test`) e só funciona na API simulada do frontend. A origem destes valores é `apps/web/src/mocks/credentials.ts` e `apps/web/src/mocks/seed.ts`; se mudarem lá, este ficheiro tem de ser atualizado.
+**Tudo o que está neste ficheiro é fictício** (domínios `.test`) e só funciona na API simulada do frontend, em desenvolvimento e nos testes. A origem destes valores é `apps/web/src/mocks/credentials.ts` e `apps/web/src/mocks/seed.ts`; se mudarem lá, este ficheiro tem de ser atualizado.
 
-Os ecrãs de login ainda não estão feitos, por isso estas contas só vão servir a partir do passo 2 (autenticação).
+> **O projeto tem segredos reais desde 2026-11-18.** A ligação à base de dados (`DATABASE_URL` com o papel `app_backend`), a `SUPABASE_SERVICE_ROLE_KEY` (ADR-0017), a `RESEND_API_KEY` e o `IP_HASH_SECRET` existem em produção. Vivem **só** nas variáveis do Render e no `apps/api/.env` de cada máquina, nunca no repositório e nunca em variáveis `VITE_` (regra 9). Nada disso aparece aqui. Para entrar na plataforma real, use a conta criada no Supabase, não as contas desta página.
 
 ## Contas
 
@@ -18,12 +18,9 @@ Os ecrãs de login ainda não estão feitos, por isso estas contas só vão serv
 
 Para entrar com uma conta de administrador, adicione a chave TOTP a uma aplicação de autenticação (Google Authenticator, Authy ou outra) com «introduzir chave manualmente», tipo «baseada no tempo».
 
-## Códigos de recuperação (uso único)
+## Sem códigos de recuperação
 
-| Conta | Códigos |
-| --- | --- |
-| Marta Nhaca | NFCBP-M3T5W, NFCBP-A2B3C |
-| Ana Macuácua | NFCBA-K7Q2M, NFCBA-D4E5F |
+Não existem (ADR-0016): quem perde a aplicação de autenticação pede a reposição do MFA a um administrador, no painel (ADR-0023). Na API simulada, o `company_admin` repõe o MFA dos membros em **Membros** e o `platform_admin` repõe o dos administradores em **Empresas**.
 
 ## Endereços de teste
 
@@ -35,6 +32,15 @@ Para entrar com uma conta de administrador, adicione a chave TOTP a uma aplicaç
 | Definir nova palavra-passe (Paula) | `/definir-password?token=mock-reset-token-0001` |
 | Aceitar convite (`convidado@acme.test`) | `/convite?token=mock-invite-token-0001` |
 
-## Quando houver chaves reais
+## Onde ficam as chaves reais
 
-As chaves do Supabase, do fornecedor de email e do alojamento só vão existir com o backend. Nessa altura ficam em ficheiros `.env` fora do repositório e nunca em variáveis `VITE_` (CLAUDE.md, regra 9).
+| Segredo | Onde vive |
+| --- | --- |
+| `DATABASE_URL` (papel `app_backend`) | variáveis do Render e `apps/api/.env` de cada máquina |
+| `SUPABASE_SERVICE_ROLE_KEY` | o mesmo; só o `SupabaseAdminService` a usa (ADR-0017) |
+| `SUPABASE_URL`, `SUPABASE_ANON_KEY` | o mesmo (a anon é pública por natureza) |
+| `RESEND_API_KEY`, `ALERT_EMAIL_TO` | o mesmo (ADR-0019, ADR-0021) |
+| `IP_HASH_SECRET` | gerado pelo Render; também serve o CSRF e os links de cancelamento |
+| Frase-passe das cópias de segurança | gestor de palavras-passe do dono; sem ela nenhuma cópia se recupera (ADR-0022) |
+
+Nenhum destes valores entra no repositório, em variáveis `VITE_` ou neste ficheiro (CLAUDE.md, regra 9). O gitleaks verifica-o no pre-commit e em todo o histórico, no CI.

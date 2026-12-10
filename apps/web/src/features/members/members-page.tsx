@@ -13,10 +13,11 @@ import { Select } from '@/shared/components/ui/select';
 import { Spinner } from '@/shared/components/ui/spinner';
 import { TBody, THead, Table, Td, Th, Tr } from '@/shared/components/ui/table';
 import { toast } from '@/shared/components/ui/toast-store';
+import { errorMessage } from '@/shared/i18n/errors';
 import { memberRoleLabels, memberStatusLabels, memberTexts } from '@/shared/i18n/panel/members';
 import { useDocumentTitle } from '@/shared/hooks/use-document-title';
 import { InviteMemberDialog } from './invite-member-dialog';
-import { useMembersQuery, useRemoveMember, useUpdateMemberRole } from './queries';
+import { useMembersQuery, useRemoveMember, useResetMemberMfa, useUpdateMemberRole } from './queries';
 
 export function MembersPage() {
   useDocumentTitle(memberTexts.title);
@@ -24,14 +25,32 @@ export function MembersPage() {
   const members = useMembersQuery();
   const updateRole = useUpdateMemberRole();
   const remove = useRemoveMember();
+  const resetMfa = useResetMemberMfa();
   const [inviteOpen, setInviteOpen] = useState(false);
   const [removing, setRemoving] = useState<Member | null>(null);
+  const [resettingMfa, setResettingMfa] = useState<Member | null>(null);
 
   function changeRole(member: Member, role: MemberRole) {
     updateRole.mutate(
       { id: member.id, role },
       { onSuccess: () => toast.success(memberTexts.roleChanged) },
     );
+  }
+
+  function openResetMfa(member: Member) {
+    resetMfa.reset();
+    setResettingMfa(member);
+  }
+
+  function confirmResetMfa() {
+    if (!resettingMfa) return;
+    // Em erro o diálogo fica aberto: a razão aparece lá dentro, onde a ação foi pedida.
+    resetMfa.mutate(resettingMfa.id, {
+      onSuccess: () => {
+        toast.success(memberTexts.resetMfa.done);
+        setResettingMfa(null);
+      },
+    });
   }
 
   function confirmRemove() {
@@ -111,14 +130,20 @@ export function MembersPage() {
                     </Badge>
                   </Td>
                   <Td className="text-right">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={isSelf}
-                      onClick={() => setRemoving(member)}
-                    >
-                      {memberTexts.remove.action}
-                    </Button>
+                    <div className="flex justify-end gap-1">
+                      {/* O próprio não se repõe: se perder o segundo fator, é o administrador da plataforma que o repõe. */}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={isSelf || member.status === 'invited'}
+                        onClick={() => openResetMfa(member)}
+                      >
+                        {memberTexts.resetMfa.action}
+                      </Button>
+                      <Button variant="ghost" size="sm" disabled={isSelf} onClick={() => setRemoving(member)}>
+                        {memberTexts.remove.action}
+                      </Button>
+                    </div>
                   </Td>
                 </Tr>
               );
@@ -128,6 +153,18 @@ export function MembersPage() {
       )}
 
       <InviteMemberDialog open={inviteOpen} onClose={() => setInviteOpen(false)} />
+
+      <ConfirmDialog
+        open={resettingMfa !== null}
+        onClose={() => setResettingMfa(null)}
+        error={resetMfa.isError ? errorMessage(resetMfa.error) : null}
+        onConfirm={confirmResetMfa}
+        title={memberTexts.resetMfa.title}
+        description={resettingMfa ? memberTexts.resetMfa.body(resettingMfa.name ?? resettingMfa.email) : undefined}
+        confirmLabel={memberTexts.resetMfa.confirm}
+        destructive
+        loading={resetMfa.isPending}
+      />
 
       <ConfirmDialog
         open={removing !== null}

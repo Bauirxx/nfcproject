@@ -7,14 +7,17 @@ import {
   Get,
   HttpCode,
   Inject,
+  NotFoundException,
   Param,
   Patch,
   Post,
   Req,
 } from '@nestjs/common';
 import {
+  adminMfaResetRequestSchema,
   memberInviteRequestSchema,
   memberUpdateRequestSchema,
+  type AdminMfaResetRequest,
   type Member,
   type MemberInviteRequest,
   type MemberList,
@@ -96,6 +99,52 @@ export class MembersController {
     });
     await this.audit.record({ action: 'member.role_changed', actor: auditActorOf(user), target: member.email });
     return member;
+  }
+
+  /**
+   * Reposição do MFA de um administrador de empresa, por email (platform_admin, ADR-0023). Vai por email porque
+   * o platform_admin não vê as listas de membros; só `company_admin` é alvo, porque para os outros papéis é o
+   * administrador da empresa que repõe. O caminho não tem `:id`, por isso não colide com `:id/mfa-reset`.
+   */
+  @Post('admin-mfa-reset')
+  @HttpCode(204)
+  async resetAdminMfa(
+    @Body(new ZodValidationPipe(adminMfaResetRequestSchema)) body: AdminMfaResetRequest,
+    @Req() req: AuthedRequest,
+  ): Promise<void> {
+    const user = requirePermission(req, 'companies.resetAdminMfa');
+    const email = body.email.trim().toLowerCase();
+    const target = await this.database.withContext(dbContextOf(user), async (db) => {
+      const result = await db.query<{ id: string; email: string }>(
+        `select id::text as id, email from app.users where lower(email) = $1 and role = 'company_admin'`,
+        [email],
+      );
+      const row = result.rows[0];
+      // Email desconhecido ou de um papel que não é administrador: a mesma resposta, sem dizer qual.
+      if (!row) throw new NotFoundException({ error: { code: 'not_found' } });
+      return row;
+    });
+    await this.members.resetMfa(target.id);
+    await this.audit.record({ action: 'member.mfa_reset', actor: auditActorOf(user), target: target.email });
+  }
+
+  /**
+   * Reposição do MFA de um membro da empresa da sessão (company_admin, ADR-0023). O próprio não se repõe: se
+   * perder o segundo fator, é o platform_admin que o repõe.
+   */
+  @Post(':id/mfa-reset')
+  @HttpCode(204)
+  async resetMemberMfa(@Param('id') id: string, @Req() req: AuthedRequest): Promise<void> {
+    const user = requirePermission(req, 'members.resetMfa');
+    const companyId = requireCompany(user);
+    const target = await this.database.withContext(dbContextOf(user), async (db) => {
+      const current = await this.members.memberOr404(db, companyId, id);
+      if (current.id === user.id) throw new ConflictException({ error: { code: 'cannot_change_self' } });
+      return current;
+    });
+    // Fora da transação: é uma chamada de rede ao Supabase e não queremos a linha bloqueada à espera.
+    await this.members.resetMfa(target.id);
+    await this.audit.record({ action: 'member.mfa_reset', actor: auditActorOf(user), target: target.email });
   }
 
   @Delete(':id')

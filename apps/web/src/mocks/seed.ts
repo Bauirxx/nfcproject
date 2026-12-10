@@ -368,6 +368,7 @@ export function createSeed(now: number): MockDb {
         contactEmail: 'geral@acme.test',
         logoUrl: null,
         brand: { primaryColor: '#1e40af', accentColor: '#0f766e' },
+        status: 'active',
         createdAt: ago(380),
       },
       {
@@ -376,6 +377,7 @@ export function createSeed(now: number): MockDb {
         contactEmail: 'contacto@beta.test',
         logoUrl: null,
         brand: { primaryColor: '#9a3412', accentColor: '#1d4ed8' },
+        status: 'active',
         createdAt: ago(25),
       },
     ],

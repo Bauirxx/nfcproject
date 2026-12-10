@@ -39,6 +39,7 @@ export const commonTexts = {
     system: 'Automático',
     toggle: 'Mudar o tema',
   },
+  colorPicker: (label: string) => `${label}: seletor visual`,
   password: {
     show: 'Mostrar a palavra-passe',
     hide: 'Esconder a palavra-passe',

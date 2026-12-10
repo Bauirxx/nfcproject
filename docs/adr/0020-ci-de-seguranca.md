@@ -10,12 +10,14 @@ A regra 10 pede um pipeline com gitleaks, `pnpm audit`, osv-scanner, Semgrep, te
 
 ## Decisão
 
-1. **Workflow `.github/workflows/ci.yml`**, que corre em cada push para `main`, em cada pull request e à mão. Tem cinco jobs independentes:
+1. **Workflow `.github/workflows/ci.yml`**, que corre em cada push para `main`, em cada pull request e à mão. Tem sete jobs independentes:
 
    | Job | O que faz | Falha quando |
    |-----|-----------|--------------|
    | `secrets` | gitleaks 8.30.1 sobre **todo o histórico** | encontra um segredo |
    | `quality` | `pnpm install --frozen-lockfile`, tipos, lint, testes unitários, build do frontend com o orçamento de 100 KB, build do backend | algum passo falha |
+   | `e2e` | Chromium do Playwright e os testes de ponta a ponta contra o build servido pelo `vite preview`, com a CSP de produção (acrescentado a 2026-12-02; ADR-0024) | algum fluxo falha, a CSP recusa algo ou o axe encontra uma violação |
+   | `migrations` | aplica `supabase/migrations/*` a um PostgreSQL 17 limpo e descartável, duas vezes (idempotência), e verifica a regra 3: RLS em todas as tabelas de `app`, políticas só para o `app_backend`, `app_backend` sem BYPASSRLS (acrescentado a 2026-12-04; ADR-0027) | uma migração falha, não é idempotente, ou alguma dessas verificações falha |
    | `dependencies` | `pnpm audit` e osv-scanner 2.7.1 sobre o `pnpm-lock.yaml` | há vulnerabilidades conhecidas, **de qualquer severidade** |
    | `sast` | Semgrep 1.185.0 com conjuntos públicos (`p/default`, `p/typescript`, `p/react`, `p/nodejsscan`, `p/owasp-top-ten`, `p/github-actions`) e regras próprias (`.semgrep/`) | há qualquer resultado |
    | `sbom` | SBOM SPDX com syft 1.57.1, guardado como artefacto do run | — |
@@ -70,7 +72,7 @@ A regra 10 pede um pipeline com gitleaks, `pnpm audit`, osv-scanner, Semgrep, te
   - **Aprovação manual para produção:** os deploys são feitos pelo Render e pelo Vercel, não pelo Actions.
 
   Até lá, o dono deve:
-  - proteger a `main` no GitHub, exigindo os cinco jobs;
+  - proteger a `main` no GitHub, exigindo os sete jobs;
   - no Render, mudar o Auto-Deploy para «After CI Checks Pass», para que um push com o CI vermelho não chegue à produção (ver `docs/ci.md`).
 - **Novas vulnerabilidades:** uma vulnerabilidade publicada numa dependência põe o CI vermelho mesmo sem alterações ao código. É intencional, porque os prazos da regra 10 contam a partir da deteção.
 - **Atualizações:** cada atualização de uma Action ou ferramenta exige atualizar o hash ou o checksum no workflow. O Dependabot fá-lo para as Actions; o gitleaks, o osv-scanner, o syft e o Semgrep atualizam-se à mão.

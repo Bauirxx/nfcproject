@@ -28,8 +28,9 @@ const platform: SessionUser = { ...base, id: '00000000-0000-0000-0000-0000000000
 const req = (user: SessionUser) => ({ user }) as unknown as AuthedRequest;
 
 describe.runIf(enabled)('Cartões (base de dados real)', () => {
-  const database = new DatabaseService(loadEnv({ ...process.env, NODE_ENV: 'test' }));
-  const cards = new CardsController(database, { record: async () => undefined } as unknown as AuditService);
+  const env = loadEnv({ ...process.env, NODE_ENV: 'test' });
+  const database = new DatabaseService(env);
+  const cards = new CardsController(database, { record: async () => undefined } as unknown as AuditService, env);
   const admin = { companyId: null, isPlatformAdmin: true };
   let cardId = '';
 

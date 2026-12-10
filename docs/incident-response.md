@@ -99,7 +99,12 @@ Exemplos: uma captura de ecrã, um commit, uma mensagem de chat, um log ou um po
 ### 5.2 Conta comprometida (SEV-1 se for administrador, SEV-2 nos outros casos)
 
 1. **Termine as sessões do utilizador e bloqueie o acesso.** No Supabase, abra Authentication > Users > *Sign out user*. Para um administrador da plataforma, troque também a palavra-passe pela recuperação.
-2. **Reponha o MFA**, porque o atacante pode ter registado o seu próprio fator. Ainda não há este ecrã no painel (está pendente). Faça-o no Supabase > Authentication > Users > utilizador > apagar os fatores MFA. O utilizador volta a configurar o MFA no próximo login.
+2. **Reponha o MFA**, porque o atacante pode ter registado o seu próprio fator. Desde 2026-11-20 faz-se no painel (ADR-0023), e a reposição termina também todas as sessões ativas da pessoa:
+   - **membro de uma empresa:** o company_admin abre **Membros**, na linha da pessoa escolhe **Repor MFA** e confirma;
+   - **administrador de uma empresa:** o platform_admin abre **Empresas** → **Repor MFA de um administrador** e indica o email;
+   - **o próprio platform_admin:** não tem ninguém acima, por isso continua a fazer-se no Supabase > Authentication > Users > o utilizador > apagar os fatores MFA.
+
+   Em todos os casos a pessoa volta a configurar o MFA no próximo início de sessão, e a ação fica em `audit_logs` como `member.mfa_reset`.
 3. **Veja em `audit_logs` o que a conta fez** desde o primeiro acesso suspeito: convites, mudanças de papel, alterações de perfis e cartões, envios de contacto. Reverta o que for malicioso.
 4. Se a conta convidou outras pessoas, trate essas contas também como suspeitas.
 

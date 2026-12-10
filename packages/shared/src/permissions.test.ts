@@ -45,6 +45,18 @@ describe('matriz de permissões', () => {
     expect(can('profile_owner', 'themes.manage')).toBe(false);
   });
 
+  it('reposição do MFA: o platform_admin só a dos administradores, o company_admin só na sua empresa (ADR-0023)', () => {
+    // Âmbitos diferentes, por isso permissões diferentes.
+    expect(can('platform_admin', 'companies.resetAdminMfa')).toBe(true);
+    expect(can('platform_admin', 'members.resetMfa')).toBe(false);
+    expect(can('company_admin', 'members.resetMfa')).toBe(true);
+    expect(can('company_admin', 'companies.resetAdminMfa')).toBe(false);
+    for (const role of ['company_editor', 'profile_owner'] as const) {
+      expect(can(role, 'members.resetMfa')).toBe(false);
+      expect(can(role, 'companies.resetAdminMfa')).toBe(false);
+    }
+  });
+
   it('só platform_admin vê empresas e filtra por empresa', () => {
     for (const role of ROLES.filter((r) => r !== 'platform_admin')) {
       expect(can(role, 'companies.manage')).toBe(false);

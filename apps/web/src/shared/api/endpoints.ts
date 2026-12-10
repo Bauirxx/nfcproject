@@ -27,6 +27,10 @@ export const endpoints = {
   members: {
     list: '/api/members',
     one: (memberId: string) => `/api/members/${id(memberId)}`,
+    /** Reposição do MFA de um membro da empresa (company_admin, ADR-0023). */
+    mfaReset: (memberId: string) => `/api/members/${id(memberId)}/mfa-reset`,
+    /** Reposição do MFA de um administrador de empresa, por email (platform_admin, ADR-0023). */
+    adminMfaReset: '/api/members/admin-mfa-reset',
   },
   cards: {
     list: '/api/cards',

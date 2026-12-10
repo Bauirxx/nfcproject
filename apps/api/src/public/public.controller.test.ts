@@ -3,7 +3,7 @@ import type { Request, Response } from 'express';
 import { describe, expect, it, vi } from 'vitest';
 import { loadEnv } from '../config/env';
 import type { PublicCardService, PublicTarget } from './public-card.service';
-import { PUBLIC_RATE_LIMIT, PublicController } from './public.controller';
+import { PUBLIC_EVENTS_PER_CARD, PUBLIC_RATE_LIMIT, PublicController } from './public.controller';
 
 const TOKEN = 'AbCdEfGhIjKlMnOpQrStUv';
 const target: PublicTarget = {
@@ -79,6 +79,23 @@ describe('PublicController', () => {
     await controller.event({ type: 'view', token: TOKEN }, req(), res);
     expect(cards.recordEvent).toHaveBeenCalledWith(target, 'view', expect.stringMatching(/^[0-9a-f]{64}$/));
     expect(JSON.stringify(cards.recordEvent.mock.calls)).not.toContain('197.218');
+  });
+
+  it(`limita a ${PUBLIC_EVENTS_PER_CARD} eventos por minuto no mesmo cartão, mesmo mudando de IP`, async () => {
+    // O IP não é uma identidade de confiança no caminho direto para o Render (ADR-0025), por isso o
+    // limite por cartão é o que protege as estatísticas da inflação.
+    const { controller, cards, res, req } = setup();
+    for (let i = 0; i < PUBLIC_EVENTS_PER_CARD; i += 1) {
+      await controller.event({ type: 'view', token: TOKEN }, req(`41.220.0.${i % 255}`), res);
+    }
+    const blocked = controller.event({ type: 'view', token: TOKEN }, req('41.220.1.1'), res);
+    await expect(blocked).rejects.toMatchObject({ status: 429 });
+    expect(cards.recordEvent).toHaveBeenCalledTimes(PUBLIC_EVENTS_PER_CARD);
+
+    // Outro cartão não é afetado.
+    await expect(
+      controller.event({ type: 'view', slug: 'outro-cartao' }, req('41.220.2.1'), res),
+    ).resolves.toBeUndefined();
   });
 
   it('evento para cartão inexistente: 204 sem registo (não revela nada)', async () => {

@@ -18,5 +18,11 @@ trustPolicy: no-downgrade
 overrides:
   # GHSA-q7qp-rjg7-q26m (alta), via @nestjs/platform-express.
   multer@<2.5.0: 2.5.0
-  # GHSA-g3hv-75wg-m249 (média), via typescript-eslint (só desenvolvimento).
-  minimatch@>=7.0.0 <11.0.1: 11.0.1
+  # GHSA-g3hv-75wg-m249 (média), GHSA-c859-jr93-m5j4 (média, `minimatch.escape()`), a regressão de tempo
+  # quadrático da 11.0.0 (alta) e GHSA-3924-r96c-gp9w (baixa, só na 11.0.8/11.0.9 — o osv-scanner falha
+  # a qualquer severidade). Via typescript-eslint, só desenvolvimento.
+  minimatch@>=7.0.0 <11.0.10: 11.0.10
+  # GHSA-w3gc-668g-rf8f e as outras três do cross-spawn (uma crítica, duas altas): injeção de comandos
+  # e de argumentos **no Windows**. Via eslint, só desenvolvimento, e o backend corre em Linux — mas o
+  # repositório é trabalhado também num PC Windows, por isso não fica por corrigir.
+  cross-spawn@<7.1.1: 7.1.1

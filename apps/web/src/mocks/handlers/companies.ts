@@ -13,6 +13,7 @@ export function toCompany(db: MockDb, company: DbCompany): Company {
     contactEmail: company.contactEmail,
     logoUrl: company.logoUrl,
     brand: company.brand,
+    status: company.status,
     cardsCount: db.cards.filter((card) => card.companyId === company.id).length,
     membersCount: db.users.filter((user) => user.companyId === company.id).length,
     createdAt: company.createdAt,
@@ -44,6 +45,7 @@ export const companyHandlers: HttpHandler[] = [
       contactEmail: body.contactEmail,
       logoUrl,
       brand: body.brand,
+      status: 'active',
       createdAt: isoNow(),
     };
     db.companies.push(company);
@@ -67,7 +69,13 @@ export const companyHandlers: HttpHandler[] = [
     if (body.name !== undefined) company.name = body.name;
     if (body.contactEmail !== undefined) company.contactEmail = body.contactEmail;
     if (body.brand !== undefined) company.brand = body.brand;
-    recordAudit(db, actor, 'company.updated', company.name, company.id);
+    // T-BE-21: mudança de estado tem auditoria própria; se não houve mudança, é só 'company.updated'.
+    if (body.status !== undefined && body.status !== company.status) {
+      company.status = body.status;
+      recordAudit(db, actor, 'company.status_changed', company.name, company.id);
+    } else {
+      recordAudit(db, actor, 'company.updated', company.name, company.id);
+    }
     return json(toCompany(db, company));
   }),
 ];

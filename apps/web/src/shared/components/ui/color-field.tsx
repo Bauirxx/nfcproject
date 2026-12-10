@@ -1,5 +1,6 @@
 import { isHexColor } from '@nfc-business/shared/validators';
 import { useId } from 'react';
+import { commonTexts } from '@/shared/i18n/panel/common';
 import { cn } from '@/shared/lib/cn';
 import { Input } from './input';
 import { Label } from './label';
@@ -25,7 +26,7 @@ export function ColorField({ label, value, onChange, error, id }: ColorFieldProp
       <div className="flex items-center gap-2">
         <input
           type="color"
-          aria-label={label}
+          aria-label={commonTexts.colorPicker(label)}
           value={valid ? value : '#000000'}
           onChange={(event) => onChange(event.target.value)}
           className="size-10 shrink-0 cursor-pointer rounded-md border border-input bg-card p-1"

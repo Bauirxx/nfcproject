@@ -8,11 +8,42 @@ export const companyTexts = {
     cards: 'Cartões',
     members: 'Membros',
     created: 'Criada',
+    status: 'Estado',
     actions: 'Ações',
+  },
+  status: {
+    active: 'Ativa',
+    inactive: 'Inativa',
+  },
+  statusChange: {
+    deactivateButton: 'Desativar',
+    activateButton: 'Reativar',
+    deactivateTitle: 'Desativar esta empresa?',
+    deactivateDescription:
+      'Enquanto estiver inativa, nenhum membro consegue iniciar sessão, e os cartões respondem com a página neutra 404. Pode reativar a qualquer momento — os dados ficam preservados.',
+    deactivateConfirm: 'Desativar',
+    activateTitle: 'Reativar esta empresa?',
+    activateDescription:
+      'Os membros voltam a conseguir iniciar sessão e os cartões voltam a responder.',
+    activateConfirm: 'Reativar',
+    deactivated: 'Empresa desativada.',
+    activated: 'Empresa reativada.',
   },
   empty: {
     title: 'Ainda não há empresas',
     description: 'Crie a primeira empresa e convide o seu administrador.',
+  },
+  resetAdminMfa: {
+    button: 'Repor MFA de um administrador',
+    title: 'Repor o MFA de um administrador',
+    description:
+      'Indique o email do administrador da empresa. Só funciona para o papel Administrador: os outros membros são repostos pelo administrador da sua empresa.',
+    emailLabel: 'Email do administrador',
+    warning:
+      'A verificação em dois passos é apagada e todas as sessões abertas terminam. A pessoa terá de a configurar de novo no próximo início de sessão.',
+    submit: 'Repor MFA',
+    done: 'Verificação em dois passos reposta.',
+    notFound: 'Não há nenhum administrador de empresa com este email.',
   },
   create: {
     button: 'Nova empresa',

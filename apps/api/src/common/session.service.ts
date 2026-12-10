@@ -1,9 +1,21 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { MFA_REQUIRED_ROLES } from '@nfc-business/shared/constants';
+import { MFA_REQUIRED_ROLES, ROLES, type Role } from '@nfc-business/shared/constants';
 import type { Request } from 'express';
 import { DatabaseService } from '../database/database.service';
 import { readAal, SupabaseAuthService } from '../supabase/supabase-auth.service';
 import type { AuthAssurance, AuthIdentity, ResolvedSession, SessionUser } from './session-user';
+
+const ROLE_SET = new Set<string>(ROLES);
+
+/** Linha de `app.users` lida pela auto-leitura da regra 2 (ADR-0027, fase B). */
+interface UserMirror {
+  role: Role;
+  companyId: string | null;
+  /** Nome escrito no espelho (gerido pelo convite/perfil). Pode faltar: o nome do Supabase é o recurso. */
+  name: string | null;
+  /** Estado da empresa (nulo para `platform_admin`); `inactive` corta a sessão. */
+  companyStatus: 'active' | 'inactive' | null;
+}
 
 export type { ResolvedSession, SessionUser } from './session-user';
 
@@ -41,7 +53,7 @@ export class SessionService {
     return readCookie(request.headers.cookie, ACCESS_TOKEN_COOKIE);
   }
 
-  /** Sessão completa a partir do cookie, ou `null` se não houver sessão válida no Supabase. */
+  /** Sessão completa a partir do cookie, ou `null` se não houver sessão válida. */
   async resolve(request: Request): Promise<ResolvedSession | null> {
     const token = this.accessToken(request);
     if (!token) return null;
@@ -56,16 +68,24 @@ export class SessionService {
     return session && !session.mfaPending ? session.user : null;
   }
 
-  /** Completa a identidade com o nome da empresa e o estado do MFA (contrato `sessionUserSchema`). */
-  async toSession(identity: AuthIdentity, aal: AuthAssurance): Promise<ResolvedSession> {
-    const mfaRequired = MFA_REQUIRED_ROLES.includes(identity.role);
+  /**
+   * Completa a identidade com o papel e a empresa de `app.users` (ADR-0027, fase B) e o estado do MFA.
+   * Devolve `null` se o utilizador não tiver linha em `app.users` — negar por defeito (regra 2): o
+   * `app_metadata` é só um espelho, a fonte da verdade é o espelho no schema da aplicação. Também
+   * nega quando a empresa está `inactive` (T-BE-21), exceto para `platform_admin` (sem empresa).
+   */
+  async toSession(identity: AuthIdentity, aal: AuthAssurance): Promise<ResolvedSession | null> {
+    const mirror = await this.readMirror(identity.id);
+    if (!mirror) return null;
+    if (mirror.role !== 'platform_admin' && mirror.companyStatus !== 'active') return null;
+    const mfaRequired = MFA_REQUIRED_ROLES.includes(mirror.role);
     const user: SessionUser = {
       id: identity.id,
-      name: identity.name,
+      name: mirror.name && mirror.name.trim() !== '' ? mirror.name : identity.name,
       email: identity.email,
-      role: identity.role,
-      companyId: identity.companyId,
-      companyName: await this.companyName(identity.companyId),
+      role: mirror.role,
+      companyId: mirror.companyId,
+      companyName: await this.companyName(mirror.companyId, identity.id),
       mfaEnabled: identity.mfaEnabled,
       mfaRequired,
     };
@@ -77,11 +97,47 @@ export class SessionService {
     };
   }
 
-  /** Nome da empresa da sessão, lido com o contexto RLS dessa empresa. Sem base de dados ou em erro: `null`. */
-  private async companyName(companyId: string | null): Promise<string | null> {
+  /**
+   * Lê a linha do próprio utilizador em `app.users` pela política `users_self_read` (ADR-0027), com
+   * `app.user_id` posto na transação a partir do `sub` do token já validado. Sem base de dados ou com erro,
+   * devolve `null`: o caminho crítico de autenticação da plataforma nunca é silenciado por falha de rede.
+   */
+  private async readMirror(userId: string): Promise<UserMirror | null> {
+    if (!this.database.configured) return null;
+    try {
+      return await this.database.withContext({ companyId: null, userId, isPlatformAdmin: false }, async (db) => {
+        const result = await db.query<{
+          role: string;
+          company_id: string | null;
+          name: string | null;
+          company_status: string | null;
+        }>(
+          `select u.role, u.company_id, u.name, c.status as company_status
+             from app.users u
+             left join app.companies c on c.id = u.company_id
+            where u.id::text = $1`,
+          [userId],
+        );
+        const row = result.rows[0];
+        if (!row || !ROLE_SET.has(row.role)) return null;
+        const companyStatus =
+          row.company_status === 'active' || row.company_status === 'inactive' ? row.company_status : null;
+        return { role: row.role as Role, companyId: row.company_id, name: row.name, companyStatus };
+      });
+    } catch (error) {
+      this.logger.warn(`Falha a ler o espelho de app.users: ${error instanceof Error ? error.message : 'erro'}`);
+      return null;
+    }
+  }
+
+  /**
+   * Nome da empresa da sessão, lido com o contexto RLS dessa empresa (e com o `app.user_id`, para a RLS
+   * mais permissiva quando necessário). Sem base de dados ou em erro: `null`.
+   */
+  private async companyName(companyId: string | null, userId: string): Promise<string | null> {
     if (!companyId || !this.database.configured) return null;
     try {
-      return await this.database.withContext({ companyId, isPlatformAdmin: false }, async (db) => {
+      return await this.database.withContext({ companyId, userId, isPlatformAdmin: false }, async (db) => {
         const result = await db.query<{ name: string }>('select name from app.companies where id = $1', [companyId]);
         return result.rows[0]?.name ?? null;
       });

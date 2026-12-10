@@ -15,8 +15,8 @@ import { dbContextOf } from '../common/access';
 import type { SessionUser } from '../common/session-user';
 import { ENV, type Env } from '../config/env';
 import { DatabaseService, type Queryable } from '../database/database.service';
-import { SupabaseAdminService } from '../supabase/supabase-admin.service';
 import { ImageProcessorService } from './image-processor.service';
+import { LOCAL_PUBLIC_BASE, OBJECT_STORE, type ObjectStore } from './object-store';
 
 export const QUARANTINE_BUCKET = 'uploads-quarantine';
 export const PUBLIC_BUCKET = 'public-images';
@@ -58,16 +58,24 @@ export class UploadsService {
 
   constructor(
     @Inject(DatabaseService) private readonly database: DatabaseService,
-    @Inject(SupabaseAdminService) private readonly admin: SupabaseAdminService,
+    @Inject(OBJECT_STORE) private readonly store: ObjectStore,
     @Inject(ImageProcessorService) private readonly images: ImageProcessorService,
     @Inject(ENV) env: Env,
   ) {
-    this.publicBase = env.SUPABASE_URL ? `${env.SUPABASE_URL}/storage/v1/object/public/${PUBLIC_BUCKET}/` : null;
+    // Com o driver local (ADR-0030) o endereço é um caminho na mesma origem, servido pelo backend.
+    // O Storage pode estar noutro projeto que não o do Auth (ADR-0031).
+    const storageOrigin = env.SUPABASE_STORAGE_URL ?? env.SUPABASE_URL;
+    this.publicBase =
+      env.UPLOADS_DRIVER === 'local'
+        ? LOCAL_PUBLIC_BASE
+        : storageOrigin
+          ? `${storageOrigin}/storage/v1/object/public/${PUBLIC_BUCKET}/`
+          : null;
   }
 
   /** Regista o pedido (válido 15 minutos) e devolve o identificador gerado pelo sistema. */
   async sign(user: SessionUser, purpose: UploadPurpose, contentType: UploadMimeType, size: number): Promise<string> {
-    if (!this.admin.configured) throw new HttpException({ error: { code: 'uploads_unavailable' } }, HttpStatus.SERVICE_UNAVAILABLE);
+    if (!this.store.configured) throw new HttpException({ error: { code: 'uploads_unavailable' } }, HttpStatus.SERVICE_UNAVAILABLE);
     return this.database.withContext(dbContextOf(user), async (db) => {
       const result = await db.query<{ id: string }>(
         `insert into app.uploads (company_id, user_id, purpose, content_type, size) values ($1, $2, $3, $4, $5) returning id`,
@@ -88,11 +96,11 @@ export class UploadsService {
     if (problem) throw new HttpException({ error: { code: problem.code } }, problem.status);
 
     const quarantinePath = `${upload.id}`;
-    await this.admin.putObject(QUARANTINE_BUCKET, quarantinePath, bytes, upload.content_type);
+    await this.store.putObject(QUARANTINE_BUCKET, quarantinePath, bytes, upload.content_type);
     try {
       const processed = await this.images.process(bytes, upload.purpose);
       const publicPath = `${upload.purpose}/${randomUUID()}.webp`;
-      await this.admin.putObject(PUBLIC_BUCKET, publicPath, processed, 'image/webp');
+      await this.store.putObject(PUBLIC_BUCKET, publicPath, processed, 'image/webp');
       await this.database.withContext(dbContextOf(user), (db) =>
         db.query(`update app.uploads set status = 'ready', public_path = $2 where id = $1 and status = 'pending'`, [
           upload.id,
@@ -100,7 +108,7 @@ export class UploadsService {
         ]),
       );
     } finally {
-      await this.admin.removeObjects(QUARANTINE_BUCKET, [quarantinePath]);
+      await this.store.removeObjects(QUARANTINE_BUCKET, [quarantinePath]);
     }
   }
 

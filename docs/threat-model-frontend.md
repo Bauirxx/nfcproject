@@ -14,7 +14,7 @@ Legenda: **S** spoofing, **T** tampering, **R** repudiation, **I** information d
 | Força bruta | D, E | Mostra o limite atingido (429) sem detalhar | 5 tentativas por minuto por IP e por email |
 | Redirecionamento aberto depois do login | S | O parâmetro `next` só aceita caminhos internos que começam por `/` e não por `//` | — |
 | Fuga do token de recuperação ou de convite | I | Lido do URL, guardado só em memória e removido da barra de endereço; `Referrer-Policy` | Uso único, validade de 1 hora |
-| Códigos de recuperação de MFA expostos | I | Mostrados uma vez, nunca guardados nem registados | Guardados só como hash |
+| Reposição do MFA abusada por um administrador comprometido | E | A ação exige sessão com MFA verificado e confirmação explícita; nunca se aplica ao próprio | Permissão por âmbito, posse por empresa (404), `audit_logs` (`member.mfa_reset`); sem códigos de recuperação a expor (ADR-0016, ADR-0023) |
 | Sessão que fica aberta depois de expirar | E | 401 tenta renovar uma vez; se falhar, limpa a cache de dados e vai para o login | Access token de 15 minutos |
 
 ## 2. Página pública do cartão (RF-FE-01, RF-FE-02, RF-FE-16)

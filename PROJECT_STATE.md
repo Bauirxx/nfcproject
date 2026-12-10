@@ -1,6 +1,6 @@
 # PROJECT_STATE — NFC Business
 
-Atualizado em 2026-11-19. **Para retomar noutro PC, comece pela secção «Registo de continuidade» no fim deste ficheiro.**
+Atualizado em 2026-12-09. **Para retomar noutro PC, comece pela secção «Registo de continuidade» no fim deste ficheiro.**
 
 ## Identificação
 
@@ -23,7 +23,8 @@ Atualizado em 2026-11-19. **Para retomar noutro PC, comece pela secção «Regis
 - Base de dados:
   - o backend liga-se como `app_backend`, sem BYPASSRLS, com RLS por transação (`app.company_id`);
   - a service_role só é usada no `SupabaseAdminService` (convites, membros, Storage; ADR-0017).
-- Decisões em `docs/adr/0001` a `0022`; grafo em `docs/codebase-graph.md`; requisitos em `docs/requirements.md`.
+- **Três modos locais** (`docs/desenvolvimento-local.md`): API simulada (`pnpm dev`, MSW), backend leve (`scripts/dev-local.sh`, só a página pública) e **stack completo em Docker** (`scripts/docker-local.sh`, com Supabase Auth a sério — é o único onde o login funciona contra o backend real; ADR-0029 e ADR-0030, `docs/docker.md`). Nesse modo **funciona tudo**, sem nenhuma chave externa, e **sem dados de demonstração**: a base de dados arranca vazia e a primeira conta de administrador é criada por quem levanta o stack (ADR-0031).
+- Decisões em `docs/adr/0001` a `0031`; grafo em `docs/codebase-graph.md`; requisitos em `docs/requirements.md`.
 - Operação:
   - CI de segurança: `docs/ci.md`;
   - cópias de segurança: `docs/backup.md`;
@@ -75,21 +76,24 @@ O que mais existe e está verificado:
 
 | Tarefa | Estado | O que falta |
 | --- | --- | --- |
+| T-BE-21 Desativar empresas (ADR-0027 reutiliza o espelho; ver `requirements.md`) | Em revisão | Migração `0009_company_status.sql`: coluna `status` (`active` por omissão, `inactive` suspende), index parcial em `inactive`, `public_cards` passa a exigir `co.status = 'active'`, política `companies_self_read` (SELECT-only, deixa o `SessionService` ler o estado da empresa durante o `readMirror`), nova ação `company.status_changed` no `audit_logs`. Backend: `SessionService.readMirror` faz LEFT JOIN em `app.companies` e `toSession` devolve `null` quando a empresa é `inactive` (exceto `platform_admin`); `CompaniesController.update` regista `company.status_changed` com `{from, to}` em metadata. Frontend: coluna «Estado» com badge, botão «Desativar/Reativar» por linha com `ConfirmDialog` e aviso explícito («os cartões respondem com a página neutra 404»). Testes: 676 unitários (91 shared + 213 api + 372 web), 44 verificações no `test-migrations.sh` com 8 novas na secção 11 e mutação de controlo. Migração **aplicada em produção a 2026-12-09** e verificada por quatro consultas diretas ao Supabase real. **Falta**: deploy do código (o pull request). A ordem é a segura — a 0009 sozinha não muda comportamento, porque é o `SessionService` que lê o `status`; e a base de dados de produção tem zero empresas |
+| T-BE-20 Papel e empresa a partir de `app.users`: fase B (ADR-0027) | Em testes | Aplicado em produção a 2026-12-09: 0005/0006/0007/0008 limpas, 5 verificações diretas contra o Supabase real a confirmar o estado, 10/10 do `database.integration.test.ts`. Migração 0007, `app.user_id` posto no `DatabaseService` por transação, `SessionService.toSession` passa a ler `app.users` e devolve `null` sem linha — login responde `invalid_credentials` genérico. Correção adicional: `0008_privilegios_do_app_backend.sql` para repor os revokes que a reaplicação da 0001 tinha anulado. 671 testes a passar (91 shared + 209 api + 371 web), 36/36 do `test-migrations.sh` (secções 9 e 10 novas com mutações de controlo). **Falta**: deploy do código em produção (o pull request) |
+| T-BE-19 Stack local sem demonstração, Storage/email verdadeiros possíveis (ADR-0031) | Concluída | Base de dados vazia confirmada por SQL depois de duas execuções da verificação (`empresas=0 perfis=0 cartoes=0 contas=1`); 99 verificações funcionais; a conta de plataforma, as empresas e os convites criados pela API |
+| T-BE-18 Uploads e email em local (ADR-0030) | Concluída | 194 testes unitários da API, 99 verificações funcionais contra o stack, e o caminho do utilizador verificado num Chromium a sério contra o stack: escolher ficheiro, recortar, guardar, e a foto aparece no editor e na página pública em 512 px WebP, sem erros de consola. `UPLOADS_DRIVER=local` e `EMAIL_TRANSPORT=ficheiro` recusados em produção |
+| T-BE-17 Stack em Docker e imagens de deploy (ADR-0029) | Em desenvolvimento | Critérios 1 a 5 verificados em local a 2026-12-08 (login e painel contra o backend real, gitleaks limpo no que é versionado, `app_backend` sem BYPASSRLS, `DATABASE_SSL=disable` recusado em produção, as três cópias da CSP comparadas por teste). Falta: o job `images` correr no CI (depende do pull request) |
 | T-BE-05 Página pública no backend | Em revisão | Confirmar `TRUST_PROXY_HOPS=2` nos logs de produção (o IP certo nos limites) |
-| T-BE-09 Cópias de segurança (ADR-0022) | Em testes | Dono: instalar o PostgreSQL 17 command line tools, primeira cópia e primeiro restauro (`docs/backup.md`) |
+| T-BE-09 Cópias de segurança (ADR-0022) | Em testes | Critérios 1 e 2 cumpridos (scripts testados nos dois sistemas; primeira cópia feita a 2026-11-20). Falta ao dono: copiar a cópia para fora do Mac e o primeiro restauro num projeto Supabase de teste (`docs/backup.md`, secção 3) |
 | T-BE-10 Plano de incidentes | Em revisão | Dono: preencher os contactos e fazer a primeira simulação |
-| T-FE-01 Base do projeto | Em revisão | `playwright.config.ts` (com T-FE-27) |
 
 ## Pendentes
 
 Funcionalidades:
-1. **Reposição do MFA por um administrador** no painel (decisão do dono; hoje só pelo painel do Supabase).
-2. **Procedimento de gravação dos chips NFC** (regra 4: chip bloqueado contra regravação). Precisa da resposta do dono: modelo dos chips (NTAG213/215/216?) e aplicação de gravação.
-3. **Papel e empresa em `app.users`** em vez do `app_metadata` do Supabase Auth.
-4. Lista de sessões ativas: o ecrã «Conta» só mostra a sessão atual (limitação do Supabase).
+1. **Gravar o primeiro chip** (critério 3 da T-BE-14). O procedimento está escrito (`docs/gravacao-dos-chips.md`) e já não depende de nenhuma resposta: serve qualquer NTAG21x e duas aplicações. Mas **só depois do domínio próprio** — o endereço fica no chip para sempre.
+2. Lista de sessões ativas: o ecrã «Conta» só mostra a sessão atual (limitação do Supabase).
 
 Qualidade:
-- T-FE-26 (axe, incluindo o *timeout* dos `findBy*` sob carga) e T-FE-27 (Playwright: cinco fluxos, CSP, 360 px).
+- ~~Correr os 45 testes de integração neste Mac~~ — **feito a 2026-12-04** (T-BE-16): 45 dos 46 correm com `scripts/test-integration.sh`, sem `.env`, e estão no CI. Entre eles o caso de isolamento da reposição do MFA (T-BE-12), que nunca tinha sido executado. Falta **um** caso: a ida e volta por HTTPS ao Supabase Storage, que precisa do `.env` do dono (`DB_INTEGRATION=1 pnpm --filter @nfc-business/api test`).
+- ~~Instabilidade dos testes sob carga~~ — **resolvida a 2026-12-02**. Voltou a acontecer (1 ficheiro do `web` em 46), sempre e só com os três pacotes em paralelo, nunca com o `web` isolado: era contenção de CPU, não um defeito. Os `findBy*` da Testing Library esperavam o valor por omissão de 1 s; `src/test/setup.ts` passou a `configure({ asyncUtilTimeout: 5_000 })`. Três execuções seguidas do `pnpm test` da raiz, todas verdes.
 
 Fase 5 (antes de gravar os chips definitivos):
 - domínio próprio com DNSSEC;
@@ -101,7 +105,7 @@ Fase 5 (antes de gravar os chips definitivos):
 ## Bloqueios
 
 - T-BE-07 (ZAP): não há ambiente de staging.
-- Gravação dos chips: à espera do modelo do chip e da aplicação de gravação.
+- Gravação dos chips definitivos: depende do domínio próprio (o endereço é permanente). O procedimento e o código já estão prontos (ADR-0026).
 
 ## Problemas conhecidos e pontos por confirmar
 
@@ -114,15 +118,154 @@ Fase 5 (antes de gravar os chips definitivos):
 
 ## Decisões
 
-Ver `docs/adr/` (0001 a 0022). A estratégia de testes e a API simulada estão no ADR-0009; os códigos de erro da API simulada a confirmar pelo backend estão no complemento do ADR-0004.
+Ver `docs/adr/` (0001 a 0031). A estratégia de testes e a API simulada estão no ADR-0009; os códigos de erro da API simulada a confirmar pelo backend estão no complemento do ADR-0004. O ambiente local em Docker e as imagens de deploy estão no ADR-0029; os substitutos locais do Storage e do email, no ADR-0030; o arranque sem dados de demonstração, no ADR-0031.
 
 Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
 
-- O menu no telemóvel é um painel colapsável (botão com `aria-expanded`/`aria-controls`), não um diálogo modal: o `react-remove-scroll` usado pelo `Dialog` do Radix injeta um `<style>`, incompatível com `style-src 'self'`. O Radix Dialog/DropdownMenu só será usado onde for mesmo preciso (confirmações de ações em cartões e membros) e a compatibilidade com a CSP será verificada nos e2e (T-FE-27).
+- O menu no telemóvel é um painel colapsável (botão com `aria-expanded`/`aria-controls`), não um diálogo modal: o `react-remove-scroll` usado pelo `Dialog` do Radix injeta um `<style>`, incompatível com `style-src 'self'`. O Radix Dialog/DropdownMenu só será usado onde for mesmo preciso (confirmações de ações em cartões e membros) e a compatibilidade com a CSP é verificada nos e2e (ADR-0024: o fixture `page` falha com qualquer recusa da CSP, em todos os 54 testes).
 - A conta e o terminar sessão estão no rodapé da barra lateral (visíveis), em vez de um menu suspenso, pela mesma razão e porque a gestão detalhada da conta tem ecrã próprio (T-FE-25).
 - O tema é um store ao nível do módulo (`app/theme.ts`) sobre a única leitura de `localStorage` permitida (`shared/lib/theme-preference.ts`); o modo escuro é a classe `dark` em `<html>`.
 
 ## Alterações recentes
+
+- 2026-12-09: **Primeiro CI completo (PR #17): 8 de 10 jobs verdes à primeira, dois corrigidos.**
+  - O `gh` foi instalado (`brew install gh`), o branch `testes-locais-e-pendencias` subiu e o **PR #17** abriu. É a primeira vez que os jobs `images`, `e2e` e «Base de dados» correm fora deste Mac — e os três passaram (imagens 3m41s, Playwright 1m29s, base de dados 52s). Confirma o que o stack local já indicava: os dois Dockerfiles compilam num runner limpo, os 54 cenários de Playwright passam contra o build com a CSP de produção, e os testes de integração correm no PostgreSQL do CI como `app_backend`.
+  - **Falharam dois**, ambos por ficheiros das sessões do Docker (ADR-0029/0030/0031) que nunca tinham passado pelo CI:
+  - **`Vulnerabilidades em dependências` — 5 CVEs transitivas, todas de desenvolvimento.** Quatro do `cross-spawn` (uma crítica, duas altas: injeção de comandos e de argumentos **no Windows**), via `eslint`; duas do `minimatch` (média + regressão de tempo quadrático da 11.0.0), via `typescript-eslint`. Nada disto chega ao `dist/server.cjs` nem ao bundle do browser, e o backend corre em Linux — mas o repositório também é trabalhado num PC Windows, por isso corrigiu-se em vez de se documentar como aceite. Dois `overrides` novos no `pnpm-workspace.yaml` (`cross-spawn@<7.1.1: 7.1.1`, e o do `minimatch` subiu de `11.0.1` para `11.0.10`, que também fecha a GHSA-3924-r96c-gp9w que só existe na 11.0.8/11.0.9 — o `osv-scanner` falha a qualquer severidade). Depois: `pnpm audit` «No known vulnerabilities found» e `osv-scanner` 2.7.1 «No issues found».
+  - **`Semgrep` — 9 ocorrências, todas falsos positivos, cada uma com justificação escrita.** Uma real a corrigir e oito a silenciar com `nosemgrep` por regra exata (nunca por pasta): (a) `scripts/docker/verificar.mjs` usava `Math.random()` num sufixo que entra na palavra-passe das contas que a verificação cria no GoTrue — **esta corrigiu-se a sério**, passou a `randomBytes`, porque um gerador previsível numa credencial é um defeito mesmo em local; (b) `object-store.ts`, ReDoS nas duas expressões do `isSafeObjectPath` — ancoradas nos dois extremos, só classes de caracteres com `*`, sem alternância nem quantificadores sobrepostos, tempo linear; (c) `web-nginx.conf`, `proxy_pass` com variável e `missing-internal` — `$destino_api` é a constante literal da linha acima (a variável existe só para o nome ser resolvido a cada pedido em vez do arranque, ADR-0031), e `internal` faria o `location` recusar os pedidos do browser que ele serve; (d) o cabeçalho Host nos dois ficheiros do nginx — **provado**, não assumido: `grep` de `headers.host|req.hostname` no backend não devolve nada, todos os endereços que ele produz saem do `PUBLIC_APP_URL` (ADR-0026).
+  - **Exclusão nova no `.semgrep/nfc-business.yml`:** `apps/api/src/test/integration.ts` na regra da `service_role` (o helper da T-BE-16 cria contas em `auth.users`, o que a exige). Do **ficheiro exato, não da pasta `src/test/`** — qualquer outro teste que passe a usar a chave volta a disparar a regra. E verificou-se que não entra no publicado: o `esbuild.mjs` empacota de `src/main.ts` e `src/uploads/image-worker.ts`, e depois do build nem `testAccounts` nem `fakeStorage` aparecem no `dist/server.cjs`.
+  - **Quarta exclusão da família `good_helmet_checks` no `ci.yml`:** `helmet_header_frame_guard`. As três irmãs já lá estavam; esta juntou-se quando o `frameguard: { action: 'deny' }` passou a ser explícito (por omissão o helmet punha `SAMEORIGIN`, que contradizia o `frame-ancestors 'none'` da CSP). Todas disparam por o cabeçalho **estar** configurado — são resultados «bons» que o ruleset marca como bloqueantes. A correção foi no `ci.yml`, onde as outras três estão, e não num `nosemgrep` no código.
+  - **Verificado antes de subir, não depois:** Semgrep corrido na **imagem exata do CI por digest** (9 → 1 → 0 ocorrências), as duas configurações do nginx validadas com `nginx -t` dentro da imagem `nginx:1.29-alpine`, `pnpm -r typecheck` e `pnpm lint` limpos, e 676 testes a passar (213 api + 372 web + 91 shared).
+  - **Resultado:** commit `614fca5`, e o CI ficou **inteiramente verde — as 10 verificações a passar**, com o PR `MERGEABLE` e `CLEAN`. Primeira vez que o pipeline completo passa de ponta a ponta. O merge fica para o dono, porque é o merge que desencadeia o deploy.
+
+- 2026-12-09: **Desativar empresas (T-BE-21): `status` em `app.companies`, sem apagar e sem perder histórico.**
+  - Lacuna funcional: o `platform_admin` conseguia criar e editar empresas, mas não podia desativá-las. Apagar não é uma opção — o `app.audit_logs` é append-only pelo privilégio e pelo gatilho (regra 11) e uma empresa com histórico ficaria preso. Suspender temporariamente, sim: migração `0009_company_status.sql` acrescenta a coluna `status` com default `active` (reversível). Semântica: `inactive` significa que nenhum membro entra, os cartões respondem com a mesma página neutra 404, e a empresa continua visível ao `platform_admin` para reativar. Dados preservados.
+  - **Filtro nos cartões:** a vista `app.public_cards` passou a exigir `co.status = 'active'` no JOIN com `app.companies` — uma empresa desativada deixa de ter cartões a responder, sem precisar de tocar em cada linha de `app.cards`.
+  - **Negação de sessão:** o `SessionService.readMirror` passou a fazer LEFT JOIN em `app.companies` para trazer o `status` junto com o papel e a empresa; o `toSession` devolve `null` quando a empresa é `inactive` (exceto `platform_admin`, que não tem empresa). Um membro de empresa inativa perde sessão ao primeiro pedido com `invalid_credentials` genérico, pelo mesmo caminho da T-BE-20 — não revela porquê.
+  - **Política RLS nova:** `companies_self_read` em `app.companies` (SELECT-only, `to app_backend`, lê a empresa do próprio pela via de `app.users` quando `app.user_id` está posto). A `companies_read` da 0001 exige `app.company_id`, que o `readMirror` não tem na primeira transação — sem a política nova, o LEFT JOIN devolveria sempre `null` no `status` e todos os membros perdiam sessão.
+  - **Auditoria:** nova ação `company.status_changed` na lista fechada do `audit_logs_action_check`. O `CompaniesController.update` regista-a com `{from, to}` em metadata quando o estado muda; se a alteração não toca no estado, continua a ser `company.updated`.
+  - **Painel:** nova coluna «Estado» com badge (verde `Ativa` / neutro `Inativa`), e por linha um botão «Desativar»/«Reativar» que abre o `ConfirmDialog` com aviso explícito («Enquanto estiver inativa, nenhum membro consegue iniciar sessão, e os cartões respondem com a página neutra 404») antes de chamar o `PATCH /api/companies/:id` com `{ status }`.
+  - **Testes:** 213 na API (3 novos no `toCompany` do `analytics.service.test.ts` e 2 novos no `session.service.test.ts`: empresa inativa nega sessão a membro, e não afeta `platform_admin`), 372 no web (1 novo no `companies-page.test.tsx`: fluxo completo de desativação com badge «Inativa», toast e `audit.company.status_changed`); `test-migrations.sh` subiu para 44 verificações com 8 novas na secção 11 (`status` existe, default `active`, enum válido, `public_cards` filtra, `audit_logs` aceita a nova ação, `companies_self_read` SELECT-only, lê a própria empresa com `app.user_id`, mutação de controlo que tira a política e confirma que nem a própria empresa é lida).
+  - **Ordem:** o `supabase/aplicar-pendentes.sql` passou a incluir a 0009 (5 → 6 migrações). **Aplicado em produção pelo dono no mesmo dia**, verificado por quatro consultas diretas ao Supabase real: a coluna `status` existe, a política `companies_self_read` está ativa, o `public_cards` filtra por `co.status = 'active'`, e o `audit_logs_action_check` aceita `company.status_changed`. A migração sozinha não muda comportamento nenhum — é o `SessionService` que lê o `status`, e esse código entra com o deploy. A base de dados de produção tem zero empresas, por isso não há efeito nenhum à partida. Reativar uma empresa é pôr `status = 'active'`.
+
+- 2026-12-09: **Fase B do ADR-0027 (T-BE-20): `app.users` passa a ser a fonte do papel e da empresa.**
+  - A pendência «papel e empresa a partir de `app.users`: fase B» esteve aberta desde a fase A (2026-12-04) pelo risco de deixar o dono sem acesso num deploy em que o espelho não tivesse a sua linha. Os 45 testes de integração deixaram de ser um impedimento com a T-BE-16; faltava o código que trocasse a fonte. Está feito.
+  - **Aplicado em produção pelo dono no mesmo dia:** o `aplicar-pendentes.sql` passou de 3 para 5 migrações e correu limpo. O relatório da 0006 veio vazio (só existe a conta `platform_admin` do dono e 1 empresa), a política `users_self_read` está ativa, e o espelho devolve a linha certa quando `app.user_id` é posto. Fase B viável a entrar em produção.
+  - **Regressão apanhada no mesmo dia pela suite de integração contra o Supabase real: `migração 0008`.** A 0001 faz um `grant select, insert, update, delete on all tables in schema app to app_backend` amplo, e a 0002/0003 depois **revogam** certos privilégios (audit_logs append-only, vistas públicas só leitura, uploads sem delete, etc.). Ao reaplicar a 0001 sozinha pelo `aplicar-pendentes.sql`, os revokes foram anulados — regra 11 passou de dupla barreira (privilégio + gatilho) a simples (só gatilho). Apanhado por dois testes do `database.integration.test.ts` (`audit_logs é append-only` e `public_cards não aceita escrita`), que falhavam com o `app_backend` com privilégios a mais. Correção: migração `0008_privilegios_do_app_backend.sql`, dedicada, idempotente, que repõe o estado correto; `aplicar-pendentes.sql` passou a incluí-la; `scripts/test-migrations.sh` ganhou uma **secção 10** com 14 verificações dos privilégios e uma **mutação de controlo** (conceder update em audit_logs e confirmar que a verificação apanha, e que a 0008 repõe). Aplicada pelo dono em produção, verificada com 5 testes novos: estado correto confirmado.
+  - **Migração 0007**: acrescenta a política `users_self_read` em `app.users` (SELECT-only, `to app_backend`, `id = nullif(current_setting('app.user_id', true), '')::uuid`). Soma-se à `users_rw` existente, e a visibilidade final é a UNIÃO: um utilizador vê a sua linha pelo `app.user_id` e, quando é da empresa, também as dos colegas pelo `app.company_id`. A policy sem contexto define-se em zero linhas (pelo `nullif` → `null`), por isso a página pública continua a não ver nada de `app.users`.
+  - **`DatabaseService`**: `DbContext` ganhou um `userId?: string | null`; o `runInContext` passou a fazer um `set_config` triplo (`app.company_id`, `app.user_id`, `app.is_platform_admin`). O campo é opcional e o `null` → `''` → `nullif` → `null`, para quem chama sem sessão identificada (a página pública).
+  - **`SessionService.toSession`**: deixou de ler o papel do `AuthIdentity` que o `mapSupabaseUser` devolveu. Em vez disso, abre uma transação com o `app.user_id` posto, lê a linha de `app.users` pela política nova, e usa o `role`/`company_id`/`name` daí. Se não houver linha ou se o papel não for um dos quatro válidos (defesa em profundidade), devolve `null`. Os três controladores que chamavam `toSession` tratam o `null` como sessão negada: no `AuthController.login`, com `invalid_credentials` genérico (o mesmo de uma palavra-passe errada), apagando os cookies, revogando a sessão no Supabase e deixando a razão só na auditoria (`metadata.reason = 'no_mirror'`).
+  - **Ordem de deploy obrigatória**, por causa da RLS: primeiro a 0007 em produção (ou o `supabase/aplicar-pendentes.sql` inteiro, que a inclui agora), depois o deploy do código. Se for ao contrário, a resolução de sessão tenta ler `app.users` com `app.company_id` vazio, e **todos os logins são negados** com `invalid_credentials` apesar da palavra-passe estar certa — reverter o deploy ou aplicar a 0007 restaura o sistema. Está escrito tanto no cabeçalho do `aplicar-pendentes.sql` como no corpo do ADR.
+  - **Testes novos:** 8 cenários novos no `session.service.test.ts` (sem espelho nega, espelho ganha sobre `app_metadata` em divergência, papel inválido no espelho nega, nome vazio no espelho cai no do Supabase, etc.), 1 no `auth.controller.test.ts` (login nega e apaga cookies sem espelho), 1 no `mfa.controller.test.ts` (verify sem espelho responde 401), 3 novos no `database.service.test.ts` (o `user_id` entra no `set_config`, é opcional, e o `set_config` passou a ser triplo), e 5 novos no `scripts/test-migrations.sh` (secção 9: a política existe e é SELECT-only, o próprio é lido com `app.user_id` posto, sem `app.user_id` nenhuma linha é lida, mutação de controlo que tira a política e confirma que nem o próprio se lê).
+  - **Risco de regressão: zero por omissão.** O `userId` é opcional no `DbContext`, logo todos os chamadores existentes (controladores dos cartões, perfis, membros, empresas, envios, estatísticas, auditoria, uploads, público) continuam a funcionar sem mudar — simplesmente não beneficiam da política nova, porque não precisam dela.
+  - 671 testes unitários a passar (91 shared + 209 api + 371 web), 45/46 integração (o skip é o do Storage HTTPS), 36/36 do `test-migrations.sh`. `typecheck`, `lint` e orçamento do bundle OK.
+
+- 2026-12-08: **O stack local deixou de ter dados de demonstração (T-BE-19, ADR-0031).**
+  - O pedido foi explícito: nada de mocks nem de valores fixos, o sistema a funcionar como foi desenhado. Convém separar o que havia: a API simulada (MSW) **nunca entrou no produto** — só existe com `__API_MOCKING__`, que o `define` do Vite elimina do build, e o `docker/web.Dockerfile` falha a compilação se o service worker aparecer no `dist`. O que existia de facto eram **dados semeados** no stack local: duas empresas, um perfil, dois cartões com tokens fixos e cinco contas `.test`, inseridos por SQL.
+  - **Agora arranca vazio.** A única coisa criada é a primeira conta de `platform_admin` — porque não há registo público (regra 1) e alguém tem de ser o primeiro. É criada pela rota de administração do Auth, com o papel no `app_metadata`, como o backend faz nos convites. Só o email fica em `.docker/env`; a palavra-passe é pedida no terminal (ou vem em `ADMIN_PASSWORD`) e **não é escrita em ficheiro nenhum**.
+  - **A verificação funcional deixou de depender de dados semeados.** Tem uma secção 0 que monta o seu próprio mundo pela API: conta de plataforma, MFA configurado, duas empresas criadas com `POST /api/companies`, e as contas de administrador que o backend convidou ao criar cada uma (a palavra-passe é posta pela rota de administração, que é o que a aceitação do convite faz). Isto acrescentou verificações que faltavam, e das boas: **sem o segundo fator o `platform_admin` não cria empresas**, criar a empresa **convida** o administrador dela, e o papel do convite é escrito pelo servidor. 78 → **90 verificações** pelos endpoints, mais 9 na base de dados.
+  - **Um constrangimento desenhou a forma final:** o limite de 5 tentativas de login por minuto por IP (regra 1) dá cinco sessões por execução, e são exatamente as que a verificação usa. Por isso os recursos da segunda empresa são criados pelo administrador dela, com a sessão que a secção do MFA já abriu, em vez de por uma conta à parte.
+  - **Uma propriedade descoberta ao escrever a limpeza: uma empresa com histórico não se apaga, nem pelo superutilizador.** A chave estrangeira do `audit_logs` é `on delete set null` e o gatilho append-only recusa esse próprio UPDATE — a regra 11 é mais forte do que se tinha percebido. A limpeza desliga o gatilho dentro de uma transação, apaga só os registos das empresas da verificação, apaga-as, volta a ligá-lo e **confirma que ficou ligado**. Fica registado para a fase 5: não há forma de desativar nem apagar uma empresa pela API; se for preciso, é desativação, não eliminação.
+  - **O Storage pode agora estar noutro projeto que não o do Auth** (`SUPABASE_STORAGE_URL` + `SUPABASE_STORAGE_SERVICE_ROLE_KEY`): é o que permite, em local, as imagens no Supabase Storage verdadeiro e o email pelo Resend, sem levar o Auth e a base de dados para o projeto remoto. Em produção ficam vazias e nada muda.
+  - **Uma variável vazia passou a ser uma variável não definida** no `loadEnv`: o compose e os painéis de alojamento passam `CHAVE=` para o que não está preenchido, e uma chave vazia fazia o arranque falhar com `too_short` em vez de a aplicação seguir sem essa capacidade.
+- 2026-12-08: **Uploads e email a funcionar em local, sem nenhuma chave externa (T-BE-18, ADR-0030).**
+  - O que faltava para o sistema ser utilizável na máquina de quem o desenvolve: o `UploadsService` grava no Supabase Storage e o `EmailService` faz POST para o Resend, por isso as fotos de perfil e o canal email respondiam 503 no stack local. Num produto que é um cartão de visita digital, não poder pôr uma foto não é um detalhe.
+  - **Armazenamento:** o `UploadsService` deixou de depender do `SupabaseAdminService` e passou a depender de uma interface de três métodos (`uploads/object-store.ts`). Com `UPLOADS_DRIVER=local`, os objetos vão para `<UPLOADS_LOCAL_DIR>/<bucket>/<path>`. Tudo o que importa — posse, quarentena, re-codificação com o `sharp`, consumo único — continua onde estava. A interface não é nova: o teste de integração já passava um duplo com exatamente estes três métodos.
+  - **A validação do nome passou a ser nossa:** no Storage o nome é uma chave, em disco é um caminho. `isSafeObjectPath` aceita um ou dois segmentos de `[A-Za-z0-9._-]` e recusa `..`, absolutos e barras invertidas; a gravação usa `flag: 'wx'`, o equivalente ao `upsert: false`.
+  - **As imagens servem-se em `/api/public/images/<fim>/<uuid>.webp`**, por um controlador público só de leitura, com o nome validado outra vez antes de tocar no disco. É um **caminho**, não um URL absoluto: o `toSafeImageUrl` dos schemas partilhados só aceita `https:` ou caminhos próprios, logo um `http://127.0.0.1:8080/...` seria recusado e a imagem nunca apareceria — e um caminho funciona quer o frontend esteja no contentor quer no Vite.
+  - **O email escreve-se num ficheiro** (`EMAIL_TRANSPORT=ficheiro`): um `.html` que abre no browser com o cabeçalho (de, para, assunto, anexo e o aviso de que não foi enviado) e o `.vcf` ao lado. O `configured` passa a ser verdadeiro, logo o fluxo completo é exercitado: limites, auditoria, máscara do destinatário e link de cancelamento.
+  - **As duas variáveis são recusadas em produção no arranque**, como o `DATABASE_SSL`. As razões não são simétricas: imagens em disco num alojamento efémero desaparecem no deploy seguinte, e um email que fica num ficheiro é um email que o destinatário **nunca recebe** — uma falha silenciosa pior do que o 503 anterior.
+  - **Um defeito meu, apanhado pela verificação dos bytes:** o controlador devolvia um `Buffer`, e o Nest serializa objetos devolvidos como JSON — a resposta saía com 200, `image/webp` e `{"type":"Buffer","data":[...]}` no corpo. Nenhuma imagem. Passou a devolver `StreamableFile`, e a verificação passou a conferir o `RIFF`/`WEBP`, não só o estado e o cabeçalho. Uma verificação que só olhasse para o 200 teria dito que estava tudo bem.
+  - **Mais dois no caminho:** o «PNG de 1x1 em base64» que anda pela Internet é inválido para a libpng (a verificação falhava no processamento sem nada estar mal no servidor; passou a construir-se um PNG a sério, com os CRC certos), e uma verificação da imagem publicada **passava em vazio** quando o `photoUrl` vinha vazio, porque ia buscar o `index.html` do frontend e 200 em `text/html` contava como sucesso. Tem agora uma guarda que aborta.
+  - 37 testes novos (`object-store.test.ts`, `local-images.controller.test.ts`, `email.service.test.ts` e os do `env`), incluindo travessia de caminhos, não-substituição e o escape do assunto no ficheiro do email. A verificação funcional passou de 67 para **86**.
+- 2026-12-08: **Stack local completo em Docker, com login a funcionar (T-BE-17, ADR-0029).**
+  - O buraco que isto tapa: **o painel contra o backend real nunca tinha corrido fora de produção.** A autenticação é feita pelo Supabase Auth do lado do servidor (regra 1) e não havia substituto local, por isso tudo o que depende de uma sessão — login, MFA, convites, RBAC, verificação de posse — só se via em testes ou em produção. Validar em produção o que nunca correu fora dela é a ordem errada, e no fim da fase 3 há coisas que não se desfazem (os chips gravam o endereço para sempre, ADR-0026).
+  - `docker-compose.yml` com seis serviços: PostgreSQL 17 com os papéis do Supabase, **GoTrue (o Supabase Auth a sério, a mesma imagem que a Supabase corre)**, um gateway nginx de vinte linhas com a rota `/auth/v1`, a aplicação das migrações, o backend e o frontend com a CSP de produção. Sem o CLI do Supabase: não é ele que faz o deploy, e obrigava a instalar um CLI e a subir uma dúzia de contentores.
+  - **Verificado a funcionar, não inferido:** login por `curl` e pela interface (cookies HttpOnly, refresh restrito a `/api/auth`); o fluxo completo de **MFA** (setup → código TOTP → confirm → `mfaEnabled: true`) contra o GoTrue real; RBAC (o `company_editor` recebe 403 em membros, empresas e auditoria); isolamento entre empresas (404); a página pública sem o contacto privado; e o painel no browser sem um erro de consola.
+  - **Nenhum segredo no repositório** (regra 9): `scripts/docker/gerar-chaves.mjs` gera por máquina as passwords, o `JWT_SECRET` e as chaves `anon`/`service_role` para `.docker/env` (modo 600, no `.gitignore`). As contas de demonstração vêm de `apps/web/src/mocks/credentials.ts`, a fonte que já existia. O gitleaks 8.30.1 encontra 8 ocorrências, **todas em ficheiros que o Git ignora** (`.docker/env` e o `dist/` do build): zero no que seria commitado.
+  - **As imagens são também o artefacto de deploy.** `docker/{api,web}.Dockerfile`, com as bases fixadas por digest, `--frozen-lockfile` e sem privilégios; a do backend traz a versão do Node, o comando de arranque, o `HEALTHCHECK` e `NODE_ENV=production`. Job `images` novo no CI, que as constrói e arranca cada uma. O `render.yaml` e o `vercel.json` **ficam como estão**: mudar o caminho do deploy é uma decisão à parte.
+  - **`DATABASE_SSL`, uma exceção que não existe em produção.** O `sslOptions()` exigia TLS em tudo o que não fosse loopback, e na rede do compose o anfitrião é `db`. Em vez de alargar a regra a «redes privadas» — que não se deduz de um nome —, a exceção é declarada, e o `loadEnv` **recusa o arranque** com `NODE_ENV=production` e `DATABASE_SSL=disable`. 7 testes novos.
+  - **A CSP deixou de ter três cópias à solta.** Saiu do `vite.config.ts` para `apps/web/content-security-policy.ts`, e `src/test/security-headers.test.ts` (12 testes) compara-a com o `vercel.json` e com o nginx do Docker, e confirma que cada `location` do nginx inclui os cabeçalhos — o nginx não os herda, e um `location` sem eles serviria ficheiros sem CSP nenhuma.
+  - **Dois defeitos reais encontrados e corrigidos pelo caminho:**
+    1. o contentor do frontend **não arrancava** se o backend não resolvesse: com o nome escrito no `proxy_pass`, o nginx resolve-o no arranque e recusa-se a subir. Em produção, a API em baixo levaria o frontend com ela, e a página pública (cujo HTML não precisa de backend) deixava de ser servida. O destino passou a estar numa variável com `resolver`: o frontend fica de pé e só `/api` dá 502;
+    2. `scripts/test-integration.sh` usava uma porta fixa (55433) e morria com «could not start server» quando estava ocupada — foi o que aconteceu com um contentor PostgreSQL de outro projeto. `scripts/lib/postgres-temporario.sh` passou a procurar a primeira porta livre e a mostrar o log do `pg_ctl` quando falha.
+  - **`scripts/docker-verificar.sh`: 99 verificações funcionais** contra o stack de pé, que é a única forma de provar o que exige a plataforma inteira — o `pnpm test` não tem servidor e os testes de integração têm PostgreSQL mas não têm Auth. Cobre o arranque da plataforma, sessão e CSRF, os cookies da regra 1, RBAC por papel, **MFA TOTP de ponta a ponta contra o GoTrue** (inclusive o segundo passo de um login seguinte), isolamento entre empresas pela API, ciclo de vida do cartão, página pública, VCF, eventos, uploads, email e os privilégios do `app_backend` na base de dados. Cria o seu próprio mundo pela API e apaga-o no fim (ADR-0031).
+  - **Três defeitos no próprio script, encontrados e corrigidos** — vale registá-los porque todos faziam verificações passar ou falhar por motivos errados: (1) a conta da Beta era `company_admin`, que exige MFA, por isso o login ficava a meio, os recursos não nasciam e os quatro testes de isolamento **passavam por os ids serem `undefined`**, não por serem de outra empresa (agora é `company_editor` e o script aborta se os recursos não nascerem); (2) com `pipefail`, um `psql` que falha — o resultado *esperado* nos testes de privilégios — fazia o pipeline devolver erro mesmo quando o `grep` encontrava a mensagem, e três verificações diziam o contrário do que viam; (3) os testes de append-only do `audit_logs` corriam sem contexto de empresa, onde a RLS filtra tudo e um `update` afeta 0 linhas **sem erro**: não mediam nada. As três do bloco da base de dados foram depois confirmadas por mutação — conceder os privilégios ao `app_backend` fá-las falhar, e revogá-los volta a passar.
+  - O script **reinicia o backend antes de começar**, de propósito: os limites de tentativas são contadores em memória (5 logins por minuto por IP, regra 1) e a verificação faz 5 logins. Sem o reinício, duas execuções no mesmo minuto davam vinte falhas sem relação aparente. Duas execuções seguidas passam.
+  - Ficaram de fora os **uploads** e o **email**, as duas únicas partes que ainda apontavam para serviços externos. Resolvido no mesmo dia pela T-BE-18 (ADR-0030), na entrada acima.
+- 2026-12-04: **Testes de integração sem Supabase (T-BE-16, ADR-0028): o critério de saída da fase 2 passa a ser verificado no CI.**
+  - Os sete ficheiros `*.integration.test.ts` do backend só corriam com o `DATABASE_URL` de um projeto Supabase real. Consequência: **nunca correram no CI** (que não tem nem deve ter credenciais de uma base de dados a sério) e ficaram semanas sem correr em máquina nenhuma, por falta do `.env`. O critério de saída da fase 2 — «os testes de isolamento entre empresas passam» — era uma afirmação baseada numa execução manual de 2026-11-19 noutro computador.
+  - O acoplamento era acidental. Cinco dos sete ficheiros só precisavam de PostgreSQL. Os outros dois pareciam precisar do Supabase, mas o que lhes faltava eram **duas capacidades que o `app_backend` não tem — e não deve ter**: criar linhas em `auth.users` (a chave estrangeira de `app.users`) e guardar ficheiros. O `isolation` chamava o Supabase Auth só para a primeira; o `SupabaseAdminService` já estava lá como duplo.
+  - `scripts/test-integration.sh` levanta um cluster PostgreSQL 17 temporário, aplica as migrações e corre **os sete ficheiros: 45 dos 46 testes**, sem `.env`, sem segredos e sem rede. Inclui os casos de «a empresa B recebe 404» de todos os módulos, as oito tabelas que o `isolation` percorre à procura de fugas da RLS, e **o caso da reposição do MFA, escrito a 2026-11-20 e nunca executado até hoje**.
+  - As duas capacidades vêm por um canal só dos testes (`apps/api/src/test/integration.ts`): `testAccounts()` cria as contas no Supabase Auth quando há `service_role` e, caso contrário, por uma **segunda ligação com o superutilizador** que só os testes recebem (`TEST_ADMIN_DATABASE_URL`, definida pelo script); `fakeStorage()` é um Storage em memória. **A aplicação não ganha privilégios**: o `DatabaseService` liga-se sempre como `app_backend`.
+  - O arranque do cluster e o substituto mínimo do Supabase saíram do `test-migrations.sh` para `scripts/lib/postgres-temporario.sh`, partilhado pelos dois scripts.
+  - **A ligação dos testes é com o `app_backend`, nunca com o superutilizador**, e o script verifica o `current_user` antes de arrancar. Um teste de RLS a correr como superutilizador passa sem provar nada — e é um erro fácil de cometer com um cluster criado na hora.
+  - Consequência no código: o `DatabaseService` exigia sempre TLS verificado contra a CA do Supabase, e um cluster local não tem TLS. Passou a decidir em `sslOptions()`, que só liga em claro quando **as duas** condições se verificam: anfitrião de loopback (`localhost`, `127.0.0.1`, `::1` — não um nome que *contenha* `localhost`) **e** `NODE_ENV !== 'production'`. Um `DATABASE_URL` remoto nunca liga em claro; em produção nem o loopback o faz. Nunca há `rejectUnauthorized: false`. 4 testes fixam as quatro combinações.
+  - CI: o job `migrations` passou a chamar-se **«Base de dados (migrações e testes de integração)»** e corre os dois scripts contra o mesmo `postgres:17-alpine` fixado por digest. Continuam a ser sete jobs.
+  - **O que fica genuinamente de fora é um caso só**: que o Supabase Storage guarda o objeto publicado e o serve por HTTPS. O `uploads.integration.test.ts` passou a ter dois blocos — a máquina de estados e o processamento, que correm sempre, e a ida e volta por HTTPS, só com `service_role`. O bloco local afirma sobre os **bytes reais que o sharp produziu** (WebP, 512 px, sem o EXIF que a origem levava) e sobre a quarentena ter sido escrita e limpa, o que o teste antigo não verificava. Um Storage em memória não pode provar nada sobre o do Supabase, e nenhum dos blocos finge o contrário.
+  - As asserções novas foram confirmadas por **duas mutações** no `UploadsService`: publicar o original em vez do processado (apanhada: «expected 'jpeg' to be 'webp'») e não limpar a quarentena (apanhada). O código foi restaurado e verificado igual ao commit.
+  - **Risco registado:** existe uma variável `TEST_ADMIN_DATABASE_URL` que dá uma ligação privilegiada a quem a definir. Está fora do `envSchema` (a aplicação não a lê) e é definida só pelo script, mas **nunca deve aparecer em produção**. Mesmo risco e mesma mitigação que a `service_role`. E se o `UploadsService` passar a usar outra função do `SupabaseAdminService`, o `fakeStorage()` tem de acompanhar, senão o bloco local passa a provar menos do que diz.
+
+- 2026-12-04: **Espelho de `app.users` e teste das migrações (T-BE-15, ADR-0027). Um defeito e uma melhoria nas migrações.**
+  - A pendência «papel e empresa em `app.users`» estava parada pelo risco de trancar o acesso à produção: se a autorização passasse a ler `app.users` e a conta `platform_admin` do dono não estivesse espelhada, ele ficava fora da plataforma no primeiro deploy, sem forma de entrar para corrigir. Dividiu-se em duas fases e fez-se a **fase A**, que não muda comportamento nenhum.
+  - `supabase/migrations/0006_espelho_de_users.sql`: alinha `app.users` com o papel e a empresa do `app_metadata`, sem tocar no `name` nem no `status` das linhas existentes; um `company_id` que aponte para uma empresa inexistente fica a `null` em vez de fazer a migração falhar na chave estrangeira. No fim mostra um **relatório** das contas que precisam de decisão humana (sem papel válido, empresa inexistente, papel de empresa sem empresa) — que de propósito não se corrige sozinho.
+  - `scripts/test-migrations.sh`: levanta um **PostgreSQL 17 limpo e descartável**, cria o mínimo do Supabase de que as migrações dependem (`auth.users`, `storage.buckets`, os papéis), aplica todas as migrações **duas vezes** e corre 16 verificações, incluindo os sete cenários do espelho (platform_admin sem linha, papel divergente, empresa apagada, convite por aceitar, conta sem papel, conta apagada). As migrações não tinham teste nenhum.
+  - **Defeito real encontrado: a `0001_foundation.sql` não era idempotente.** As políticas eram criadas sem `drop policy if exists` e a segunda passagem falhava em `companies_read`. Ao recuperar de um restauro (`docs/backup.md`), a migração parava a meio.
+  - **Melhoria (corrigido a 2026-12-04: não era um defeito em produção).** As políticas da 0001 eram criadas sem cláusula `to`, o que para o PostgreSQL é `to public` — aplica-se a todos os papéis, incluindo `anon` e `authenticated`. Passaram a dizer `to app_backend`. **Não houve exposição:** a migração 0002 já as restringia nas suas primeiras linhas (`alter policy … to app_backend`), e as duas estão sempre aplicadas em conjunto. Verificado contra um cluster com a 0001 antiga: depois da 0002, nenhuma política ficava para `public`. O que isto corrige é a 0001 depender da 0002 para estar correta, o que importa num restauro parcial. O teste passou a rejeitar políticas para `public`.
+  - CI: job **`migrations`** novo, com a imagem `postgres:17-alpine` fixada por digest (como as Actions são fixadas por hash). São agora sete jobs.
+  - **A fase B — trocar a fonte do papel para `app.users` — não está feita**, e não se faz sem os 45 testes de integração: é o caminho de autenticação de toda a plataforma, e um erro aí não dá 500, tranca o acesso. O desenho está no ADR-0027.
+
+- 2026-12-02: **Procedimento de gravação dos chips (T-BE-14, ADR-0026) e um defeito que estragava chips em silêncio.**
+  - **Defeito: o endereço a gravar vinha do `window.location.origin`.** O painel mostrava o domínio da aba aberta, ou seja `http://localhost:5173/c/…` em desenvolvimento ou um domínio de pré-visualização do Vercel. Como a gravação do chip **não se desfaz**, copiar esse valor estragava o chip e nada avisava. O contrato do cartão passou a ter `chipUrl`, montado pela API com o `PUBLIC_APP_URL`; sem origem configurada é `null` e o campo fica vazio — melhor nenhum endereço do que um errado. 5 testes novos nos dois lados, incluindo um que confirma que o ecrã mostra o que o servidor enviou e **não** a origem da janela.
+  - `docs/gravacao-dos-chips.md`: material, gravação, verificação caráter a caráter, bloqueio permanente, verificação do bloqueio, trabalho em lote, o que o bloqueio não protege (clonagem — a resposta é desativar o cartão) e problemas comuns. Fecha a pendência que estava «à espera do modelo do chip e da aplicação»: cobre toda a família NTAG21x e duas aplicações (NFC Tools e NXP TagWriter), por isso basta comprar os chips.
+  - Decisões do ADR-0026: **NTAG213 basta** (144 bytes de memória contra os ~58 do nosso endereço); **um único registo URI**, porque registos a mais quebram a leitura automática do iPhone (XS e posteriores leem sem aplicação instalada); **bloqueio pelos lock bytes e não password** (a password é reversível e seria um segredo por chip); a aplicação é que escreve os lock bytes, nunca à mão.
+  - **Aviso que ficou registado:** os cartões definitivos só se gravam **depois do domínio próprio**. O endereço fica no chip para sempre e hoje é um subdomínio `vercel.app` que não é do negócio.
+
+- 2026-12-02: **Verificação da borda em produção (T-BE-13, ADR-0025): três defeitos encontrados e corrigidos.**
+  - `scripts/check-production.sh`: 26 verificações contra um ambiente publicado, só com pedidos de leitura, pelos **dois** caminhos (pelo Vercel e diretamente no Render). Cabeçalhos da regra 9, CORS fechado, redireção de `http://`, página pública neutra com `noindex`, ausência de stack traces, 401 sem sessão, `TRACE` recusado e o limite do corpo. `--rate-limits` para os testes que disparam o 429.
+  - **Defeito 1 — a CSP da API tinha `unsafe-inline`.** O helmet funde as diretivas dadas com as suas por omissão, por isso a API anunciava `style-src 'self' https: 'unsafe-inline'` e `font-src 'self' https: data:`, contra a regra 9. Agora `useDefaults: false` e a política de uma API que só devolve JSON, VCF e CSV: `default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`.
+  - **Defeito 2 — `X-Frame-Options: SAMEORIGIN`**, o contrário do que a própria CSP dizia (`frame-ancestors 'none'`), nos browsers que só entendem o cabeçalho antigo. Agora `DENY`.
+  - **Defeito 3 — um corpo de 200 KB respondia 500.** O limite de 100 KB da regra 7 vinha do valor por omissão do leitor do Nest e o erro subia como exceção não tratada: resposta 500, fora do contrato, e um erro a poluir os alertas. Agora o limite é explícito (`LIMITS.requestBodyMaxBytes`) e o leitor devolve 413 `payload_too_large` ou 400 `invalid_request`. Verificado contra o `dist/server.cjs` a correr: 200 KB → 413, 99 KB → passa, JSON malformado → 400.
+  - **O IP do cliente não é uma identidade de confiança** (ADR-0025). O serviço do Render é público e, nesse caminho direto, `TRUST_PROXY_HOPS=2` deixa o cliente escolher o seu `X-Forwarded-For` — verificado com uma tabela de cenários num Express local. O login, a recuperação, o MFA e a palavra-passe já tinham chaves por email ou por utilizador, que não dependem do IP; acrescentou-se um limite de **120 eventos/min por cartão** para as estatísticas não serem infláveis. Não se acrescentou limite global ao `recover/confirm` nem ao `invite/accept`: seria uma arma de negação de serviço e o que os protege é a entropia do token. A mitigação definitiva (backend atrás do mesmo edge) fica para a fase 5.
+  - Cabeçalhos e leitura do corpo saíram do `main.ts` para `common/{security-headers,request-body}.ts`, para poderem ser testados: **13 testes novos** com um servidor efémero e pedidos reais, sem dependências novas.
+  - Suíte: **582 testes** (91 shared + 133 api + 358 web), mais 54 de ponta a ponta.
+
+- 2026-12-02: **Testes de ponta a ponta com Playwright (T-FE-27, ADR-0024); fecha também a T-FE-01.**
+  - `apps/web/playwright.config.ts`: Chromium, dois projetos — `desktop` e **`mobile-360`** (Pixel 5 com viewport de 360 px, RNF-FE-06) —, a correr contra o **build** servido pelo `vite preview`, que aplica a **CSP de produção**. Com `--mode e2e` a API simulada (MSW) vai no bundle: não é preciso backend, base de dados nem segredos.
+  - `apps/web/e2e/fixtures.ts`: o fixture `page` escuta a consola e **falha o teste com qualquer recusa da CSP** ou erro de JavaScript não tratado — não há um teste de CSP, há a guarda em todos. Mais `expectNoAxeViolations` (axe num browser real, aí **com** `color-contrast`), `signIn` (incluindo o TOTP) e `openMenuIfCollapsed`.
+  - Cinco ficheiros, um por fluxo (RNF-FE-09): login com MFA, criar/associar/ativar/bloquear cartão, editar o perfil e ver na página pública, página pública (QR local, VCF descarregado, página neutra), envio de contacto (email mascarado, `wa.me`, nota sem links). **27 testes × 2 projetos = 54, todos a passar**, ~19 s.
+  - **Três defeitos reais de acessibilidade apanhados** (nenhum deles visível em jsdom):
+    1. **Contraste.** Os badges `success` e `warning` tinham **3,93:1 e 3,87:1** sobre o próprio fundo tingido a 15%, abaixo dos 4,5:1 do WCAG AA. `--success` passou de `#15803d` para `#166534` e `--warning` de `#a16207` para `#854d0e` no tema claro (5,44:1 e 5,24:1; o tema escuro já estava bem, 5,1 a 9,0:1). O comentário do `index.css` dizia «pares de cor verificados para contraste» — os pares dos badges nunca tinham sido verificados.
+    2. **Nome acessível duplicado.** No `ColorField`, o seletor nativo de cor tinha o **mesmo** nome acessível que o campo de texto ao lado («Cor do texto»), o que é ambíguo para quem usa leitor de ecrã. Passou a `commonTexts.colorPicker(label)` («Cor do texto: seletor visual»).
+    3. **Contraste no tema escuro.** O axe num browser só mede o que aparece nos fluxos testados — e o badge `warning` (cartão perdido) não aparece em nenhum, nem o tema escuro é exercitado nos e2e. Acrescentou-se `apps/web/src/styles/tokens.test.ts` (**28 testes**), que lê os tokens do próprio `index.css` e calcula o contraste de **todos** os pares nos dois temas, incluindo a mistura a 15% dos badges. Apanhou `--destructive` no tema escuro com **4,47:1** sobre `muted` tingido: `#f87171` passou a `#fca5a5`. Corre em Node (lê um ficheiro), por isso está no `tsconfig.node.json` e fora do `tsconfig.json`.
+  - CI: job **`e2e`** novo (instala o Chromium do Playwright, corre as 54 execuções, guarda o relatório HTML como artefacto quando falha). `actions/upload-artifact` fixada por hash (v7.0.2), como as outras.
+  - Suíte completa: **568 testes** de componentes/unidade a passar (91 shared + 119 api + 358 web) e 54 de ponta a ponta; `typecheck`, `lint`, build e orçamento do bundle (77,2 KB gzip) sem erros.
+
+- 2026-11-20: **Acessibilidade com axe (T-FE-26) e documentação alinhada com o código.**
+  - `apps/web/src/test/axe.ts`: helper próprio sobre o axe-core (ADR-0007 rejeitou o `jest-axe`), só com as regras **WCAG 2.2 A/AA**, que falha com as violações em texto legível. O `color-contrast` fica desligado porque o jsdom não calcula cores: o contraste é verificado por cálculo em `contrast.test.ts`, bloqueado no editor de temas e medir-se-á num browser real na T-FE-27.
+  - `apps/web/src/test/accessibility.test.tsx`: **22 casos** sobre 18 ecrãs e estados — autenticação, os nove ecrãs do painel, diálogo modal e confirmação (nos modos claro e escuro), 403, página pública (com o QR aberto) e página neutra, mais os estados que só aparecem com interação: formulário com erros visíveis (confirma `aria-invalid`), erro de credenciais, lista filtrada vazia e menu do telemóvel (`aria-expanded`).
+  - **Defeito real apanhado e corrigido:** no dashboard, os `dt`/`dd` estavam dentro de `Card` + `CardContent`, ou seja a dois níveis de `div` dentro da `dl`. É HTML inválido e confunde leitores de ecrã (axe: `definition-list` e `dlitem`, impacto *serious*). Cada métrica passou a ser um único `div` dentro da `dl`, com as mesmas classes.
+  - **Documentação corrigida** (contradizia o código): `docs/chaves-de-demonstracao.md` dizia que o projeto não tinha nenhuma chave real e listava códigos de recuperação de MFA que o ADR-0016 eliminou — passou a avisar que há segredos reais desde 2026-11-18 e a dizer onde vivem; o RF-FE-04 e o modelo de ameaças deixaram de falar em códigos de recuperação; o `docs/deploy.md` dizia que os endpoints do painel não existiam; o grafo estava com a data, as contagens de testes e o estado do backend desatualizados, listava `check-bundle-size.mjs` como «sem código» e mencionava o `placeholder-page.ts`, já apagado.
+  - Suíte completa: **540 testes** a passar (91 shared + 119 api + 330 web), `pnpm check` em exit 0.
+
+- 2026-11-20: **Reposição do MFA por um administrador (T-BE-12, ADR-0023).** Fecha a pendência que o ADR-0016 deixou aberta e a única ação do cenário 5.2 do plano de incidentes que não existia no produto.
+  - **Dois âmbitos, duas permissões** (nenhum papel tem as duas): `members.resetMfa` para o company_admin (membros da sua empresa, no ecrã de Membros, com confirmação) e `companies.resetAdminMfa` para o platform_admin (administradores de empresa, **por email**, num diálogo na página de Empresas).
+  - **Por email, e não por lista, de propósito** (decisão do dono): assim o platform_admin não passa a ver os nomes e emails dos membros das empresas clientes. Só o papel `company_admin` é alvo; um email desconhecido e um de outro papel dão a mesma resposta (404).
+  - **Posse e isolamento:** `id` + `company_id` da sessão além da RLS (404 entre empresas) e o próprio nunca se repõe (409 `cannot_change_self`).
+  - **O que faz:** apaga os fatores verificados com `auth.admin.mfa.deleteFactor`, que **o próprio Supabase usa para terminar todas as sessões ativas** — não era preciso terminá-las à parte (e a API não o permitiria). Sem fator verificado: 409 `mfa_not_enabled`, mostrado dentro do diálogo onde a ação foi pedida. Auditoria `member.mfa_reset`.
+  - A `service_role` continua confinada ao `SupabaseAdminService` (+`listMfaFactors`, +`deleteMfaFactor`).
+  - O `ConfirmDialog` ganhou uma prop `error` opcional (usado também em cartões e conta; os 20 testes desses ecrãs repetidos e a passar).
+  - **Defeito apanhado na leitura completa do repositório, no mesmo dia:** a lista de ações de `app.audit_logs` é fechada por um `check` na base de dados (migração 0002) e não tinha `member.mfa_reset`. Em produção a reposição funcionaria **sem ficar auditada** (o `AuditService` só regista a falha no log), contra a regra 11 e contra o próprio ADR-0023. Corrigido com a **migração `0005_audit_mfa_reset.sql`**, que o dono tem de aplicar. O grafo passou a dizer que uma ação nova em `AUDIT_ACTIONS` exige sempre essa migração.
+  - **Testes: 19 novos** (1 shared, 5 api, 13 web), suíte completa **518 a passar** com `pnpm check` em exit 0. **Por executar:** o caso novo em `common/isolation.integration.test.ts` precisa do `.env` e de `DB_INTEGRATION=1`, que este Mac ainda não tem.
+
+- 2026-11-20: **Cópias de segurança em macOS e Linux (T-BE-09, ADR-0022).** A cópia deixou de depender do PC Windows.
+  - `scripts/backup/backup-db.sh` e `restore-db.sh`: equivalentes aos `.ps1`, com as mesmas proteções (recusa a palavra-passe no URL, exige pg_dump ≥ 17, TLS `verify-full` contra a CA do Supabase, sem cópia em claro no disco, `.sha256`, retenção de 35 dias; o restauro recusa o projeto de produção, verifica o SHA-256 e apaga sempre a cópia decifrada). **Mesmo formato de ficheiro: uma cópia feita no Mac restaura-se no Windows e vice-versa.**
+  - Acrescentado em relação ao `.ps1`: `umask 077` (cópia só legível pelo dono), deteção da falha do `pg_dump` **dentro do pipe** (`PIPESTATUS`, o erro mais fácil de deixar passar em bash), procura do `pg_dump` nos sítios habituais do Homebrew e do Postgres.app, e recusa de nomes de ficheiro repetidos.
+  - `scripts/backup/test-backup-scripts.sh`: **17 testes, todos a passar**, com `pg_dump`/`pg_restore` falsos e o gpg verdadeiro (não toca na base de dados). Verificam as recusas, a cifra AES-256 real, a frase-passe errada, as permissões 600, o SHA-256, a retenção e que não sobra nenhuma cópia decifrada. `shellcheck` 0.11.0 sem avisos nos três scripts.
+  - `docs/backup.md`: secção 1 com as ferramentas por sistema, comandos das duas plataformas nas secções 2, 3 e 5, e a nova secção 6 (verificar os scripts).
+  - Corrigido no primeiro ensaio real do dono (duas falhas ao mesmo tempo): o gpg falhava com «Inappropriate ioctl for device» porque o `GPG_TTY` não estava definido (os scripts passam a defini-lo, e ficou também no `~/.zshrc` do Mac); com o `GPG_TTY` resolvido, o `pinentry-curses` passou a falhar com «Screen or window too small», por isso o Mac passou a usar o **`pinentry-mac`** (janela gráfica), com o Keychain desativado (`defaults write org.gpgtools.common DisableKeychain -bool yes`) para a frase-passe das cópias não ficar guardada. Além disso, uma palavra-passe errada só dava erro **depois** de o gpg pedir a frase-passe. Os scripts passam a **verificar a ligação com o `psql` antes de cifrar**, com uma mensagem que diz que a palavra-passe é a do utilizador `postgres`, não a do `app_backend`. Testes: 19 (dois novos para este caminho). `docs/backup.md` ganhou a secção 7 (problemas comuns).
+  - **Primeira cópia de segurança do projeto feita pelo dono a 2026-11-20** (critério 2 da T-BE-09 cumprido): `~/nfc-backups/nfc-business-20261120-1335.dump.gpg`, 30 056 bytes. Verificado: SHA-256 igual ao do `.sha256`, permissões 600, AES-256 (cipher 9) com s2k 3 e SHA-512. O tamanho é pequeno porque a base de dados ainda só tem a conta platform_admin.
+  - **Continua a faltar (dono):** (a) **copiar a cópia para fora do Mac** — enquanto estiver só no Mac não protege contra a perda da máquina; (b) o primeiro restauro num projeto Supabase de teste (critério 3 da T-BE-09).
 
 - 2026-11-19: **Testes de isolamento entre empresas (T-BE-11). Critério de saída da fase 2 cumprido.**
   - `common/isolation.integration.test.ts`, 15 testes:
@@ -303,24 +446,138 @@ Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
 
 ## Estado dos testes
 
-Verificado a 2026-11-19:
-- `pnpm typecheck`: sem erros.
-- `pnpm lint`: sem erros nem avisos.
-- `pnpm test`: 499 testes a passar (90 em `packages/shared`, 295 em `apps/web`, 114 em `apps/api`).
-- Integração com `DB_INTEGRATION=1` em `apps/api`: **158/158 contra o Supabase real** (inclui o isolamento entre empresas). Corre ficheiro a ficheiro, com 60 s de *timeout*; precisa do `apps/api/.env` com `DATABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY`.
+Verificado a 2026-12-09; as linhas que não dizem a data são da verificação de 2026-12-08 e não foram
+repetidas desde então (o stack em Docker e o gitleaks em contentor, que precisam dos dois de pé).
+- `pnpm -r typecheck`: sem erros (2026-12-09, 3 pacotes).
+- `pnpm lint`: sem erros nem avisos (2026-12-09).
+- `pnpm test`: **676 testes a passar** (91 em `packages/shared`, 372 em `apps/web`, 213 em `apps/api`; mais 46 de integração ignorados sem `DB_INTEGRATION=1`). Verificado a 2026-12-09. O «619» aqui registado a 2026-12-08 era o estado antes da T-BE-20 e da T-BE-21.
+- `scripts/docker-local.sh`: **11 verificações a passar** e o stack completo de pé. `scripts/docker-verificar.sh`: **99 verificações funcionais a passar**, duas execuções seguidas, com as três do bloco da base de dados confirmadas por mutação. Verificado à mão por `curl` e no browser: login (cookies HttpOnly, refresh restrito a `/api/auth`), fluxo completo do MFA contra o GoTrue real, RBAC (403 cruzado), isolamento entre empresas (404), página pública sem o contacto privado, cartão bloqueado com 404 neutro, e nenhum erro de consola no painel.
+- gitleaks 8.30.1 (em contentor): 8 ocorrências, **todas em ficheiros ignorados pelo Git** (`.docker/env` e `apps/web/dist/`); zero no que seria commitado.
+- `pnpm --filter @nfc-business/web test:e2e`: **54 execuções a passar** (27 testes × `desktop` e `mobile-360`), contra o build com a CSP de produção.
 - Builds: web com o orçamento do bundle (página pública ~77 KB gzip, abaixo de 100 KB) e api (`dist/server.cjs`, que arranca e responde em JSON).
-- CI no GitHub: os cinco jobs verdes no último commit.
-- Nota: com o paralelismo de ficheiros por defeito, sob carga a suíte web `cards` pode falhar por *timeout* dos `findBy*` (1000 ms). Não é regressão; fica para a T-FE-26.
-- Playwright: ainda sem testes (T-FE-27).
+- CI no GitHub (**PR #17**, 2026-12-09): **8 de 10 verificações verdes à primeira**, com o `images`, o `e2e` e o passo de integração do job «Base de dados» a correrem fora deste Mac pela primeira vez — e a passarem. As duas que falharam (`Vulnerabilidades em dependências`, `Semgrep`) estão corrigidas; ver «Alterações recentes».
+- A instabilidade sob carga dos `findBy*` está resolvida (`asyncUtilTimeout` de 5 s em `src/test/setup.ts`); três execuções seguidas do `pnpm test` da raiz, verdes.
+- `scripts/test-migrations.sh`: **44 verificações a passar** sobre **9 migrações** (aplicadas duas vezes num PostgreSQL 17 limpo, regra 3; inclui os sete cenários do espelho da 0006, os 14 privilégios da 0008 e as 8 do `status` da 0009, com mutação de controlo em cada bloco novo).
+- `scripts/test-integration.sh`: **45 dos 46 testes de integração a passar** contra um PostgreSQL 17 temporário local, com a aplicação ligada como `app_backend` — RLS, isolamento entre empresas (oito tabelas, membros, empresas, uploads), cartões, perfis, envio de contacto, painel e a máquina de estados dos uploads. Sem `.env` e sem segredos; corre também no job «Base de dados» do CI.
+- O **46.º** é a ida e volta por HTTPS ao Supabase Storage (2.º bloco de `uploads.integration.test.ts`): continua ignorado neste Mac, porque o `apps/api/.env` está vazio. A última execução contra o Supabase real foi no PC do trabalho a 2026-11-19 (158 asserções), antes da reposição do MFA.
 
 ## Registo de continuidade
 
-### Retomar aqui (sessão de 2026-11-19, PC do trabalho → PC de casa)
+### Retomar aqui (sessão de 2026-12-09, Mac novo)
+
+**Última tarefa: T-BE-21, desativar empresas, em revisão.**
+
+**Estado exato.** **Commitado** em dois commits temáticos no branch `testes-locais-e-pendencias`:
+`b268922` («A fonte do papel e da empresa passa para app.users», T-BE-20) e o commit da T-BE-21 que o
+segue. As migrações 0005/0006/0007/0008/0009 estão **aplicadas em produção** pelo dono, verificadas por
+quatro consultas diretas ao Supabase real (coluna `status`, política `companies_self_read`, filtro do
+`public_cards`, `company.status_changed` na lista fechada). A T-BE-21 toca nestes ficheiros:
+- Migração nova: `supabase/migrations/0009_company_status.sql`.
+- `supabase/aplicar-pendentes.sql` atualizado (5 → 6 migrações; cabeçalho explica a 0009).
+- Backend: `apps/api/src/common/session.service.ts` (`readMirror` com LEFT JOIN em `app.companies`,
+  `toSession` nega `inactive` exceto `platform_admin`); `apps/api/src/companies/companies.controller.ts`
+  (campo `status` no `CompanyRow`, no `SELECT` e no `UPDATE`; audit `company.status_changed`).
+- Shared: `packages/shared/src/schemas/companies.ts` (`companyStatusSchema`, `status` no `companySchema`
+  e no update), `packages/shared/src/constants.ts` (`company.status_changed` em `AUDIT_ACTIONS`).
+- Frontend: `apps/web/src/features/companies/companies-page.tsx` (coluna «Estado», botão
+  «Desativar/Reativar», diálogo); `apps/web/src/shared/i18n/panel/{companies,audit}.ts`.
+- API simulada do painel: `apps/web/src/mocks/{db,handlers/companies,seed}.ts` (`status` em `DbCompany`,
+  update altera o estado e regista `company.status_changed`, seeds com `status: 'active'`).
+- Testes: `apps/api/src/common/session.service.test.ts` (+2 cenários), `apps/api/src/analytics/analytics.service.test.ts`
+  (+2 cenários no `toCompany`), `apps/web/src/features/companies/companies-page.test.tsx` (+1 fluxo),
+  `scripts/test-migrations.sh` (secção 11 nova, 8 verificações + mutação de controlo).
+
+**Push e PR feitos.** O `gh` está instalado e autenticado (`Bauirxx`), o branch subiu e o
+**PR #17** está aberto: https://github.com/Bauirxx/nfcproject/pull/17. Inclui a T-BE-17 em diante.
+O `origin/main` continua intocado em `4d408f7`.
+
+**Estado do CI no PR #17.** À primeira passagem, **8 de 10 verificações verdes**, incluindo as três que
+nunca tinham corrido fora deste Mac (`images` 3m41s, `e2e` 1m29s, «Base de dados» 52s). Falharam duas,
+`Vulnerabilidades em dependências` (5 CVEs transitivas de desenvolvimento) e `Semgrep` (9 ocorrências),
+ambas por ficheiros das sessões do Docker. **Corrigidas as duas** — ver «Alterações recentes» para o
+detalhe de cada ocorrência e da sua justificação. Ficheiros tocados: `pnpm-workspace.yaml`,
+`pnpm-lock.yaml`, `.semgrep/nfc-business.yml`, `.github/workflows/ci.yml`, `scripts/docker/verificar.mjs`,
+`docker/web-nginx.conf`, `docker/supabase-gateway.conf`, `apps/api/src/uploads/object-store.ts`.
+
+**CI inteiramente verde** no commit `614fca5`: as **10 verificações a passar**, zero falhas,
+`mergeable: MERGEABLE` e `mergeStateStatus: CLEAN`. É a primeira vez que o pipeline completo passa.
+
+**O que falta:**
+1. **O merge é do dono, e é o passo seguinte.** É o merge que desencadeia o deploy no Render; nada
+   aqui o faz. O PR está pronto: https://github.com/Bauirxx/nfcproject/pull/17
+2. **Depois do deploy**, correr `scripts/check-production.sh` (critério 1 da T-BE-13) e confirmar o
+   `TRUST_PROXY_HOPS=2` nos logs (T-BE-05).
+3. **Atenção à ordem no deploy:** as migrações 0005–0009 já estão em produção e o código ainda não. A
+   partir do merge, o `SessionService` passa a ler o papel e a empresa de `app.users` (fase B do
+   ADR-0027) e a negar sessão a membros de empresa `inactive`. A base de dados de produção tem **zero
+   empresas** e **uma conta** (o `platform_admin` do dono), cuja linha no espelho está verificada —
+   por isso não há efeito nenhum à partida, mas é o primeiro deploy em que o login depende do espelho.
+
+**Nota sobre a ordem**: as migrações já estão em produção e o código ainda não. Isto é a ordem segura
+(a 0009 sozinha não muda comportamento nenhum, porque é o `SessionService` que lê o `status`). Quando o
+deploy entrar, qualquer empresa que esteja `inactive` passa a bloquear os seus membros — hoje a base de
+dados de produção tem **zero empresas**, por isso não há efeito nenhum à partida.
+
+**Como verificar em local**: `bash scripts/test-migrations.sh` (44 verificações OK, 9 migrações);
+`pnpm --filter @nfc-business/api test -- --run` (213); `pnpm --filter @nfc-business/web test -- --run` (372);
+`pnpm --filter @nfc-business/shared test -- --run` (91). `pnpm -r typecheck` e `pnpm lint` limpos.
+
+---
+
+### Sessão anterior (2026-12-08, Mac novo)
+
+**Última tarefa: T-BE-17, stack local completo em Docker (ADR-0029), em desenvolvimento.**
+
+**Estado exato.** Tudo funciona em local e **está tudo commitado e empurrado**: os 6 commits temáticos
+desta sessão (`3c4990f`, `ea81739`, `c88634d`, `7beb326`, `1b25a5d`, `b2eaf84`) juntam-se aos 8 de
+2026-12-04 no branch `testes-locais-e-pendencias`. Falta **abrir o pull request**:
+https://github.com/Bauirxx/nfcproject/pull/new/testes-locais-e-pendencias. Sem o PR o CI não corre,
+porque o workflow só dispara em `push` para `main` e em `pull_request` — e é só aí que o job `images`
+compila as duas imagens pela primeira vez fora deste Mac. Em `main` não foi tocado nada, por isso o
+Render não faz deploy. O `gh` não está instalado neste Mac, por isso o PR tem de ser aberto no browser
+(ou `brew install gh`).
+
+**Ficheiros desta sessão, por área.**
+- Stack: `docker-compose.yml`, `.dockerignore`, `docker/{api,web}.Dockerfile`,
+  `docker/{web-nginx,web-security-headers,supabase-gateway}.conf`, `docker/db-init/00-papeis-e-schemas.sh`,
+  `scripts/docker-local.sh`, `scripts/docker-verificar.sh`, `scripts/docker/{gerar-chaves,criar-administrador,verificar}.mjs`, `.gitignore` (`.docker/`).
+- Código: `apps/api/src/config/env{,.test}.ts` e `apps/api/src/database/database.service{,.test}.ts`
+  (`DATABASE_SSL`), `apps/api/src/test/integration.ts`, `apps/web/content-security-policy.ts`,
+  `apps/web/vite.config.ts`, `apps/web/src/test/security-headers.test.ts`, `apps/web/tsconfig{,.node}.json`,
+  `eslint.config.mjs`, `scripts/lib/postgres-temporario.sh` (porta livre automática).
+- CI e documentação: `.github/workflows/ci.yml` (job `images`), `docs/adr/0029-…`, `docs/docker.md`,
+  `docs/desenvolvimento-local.md`, `docs/deploy.md`, `docs/requirements.md` (T-BE-17),
+  `docs/codebase-graph.md` (secção 6.5), este ficheiro.
+
+**Para arrancar o ambiente, num comando:**
+```sh
+scripts/docker-local.sh        # http://127.0.0.1:8080
+```
+Da primeira vez pergunta o email e a palavra-passe do primeiro administrador (ADR-0031): não há dados de
+demonstração nem contas fictícias. No primeiro login a aplicação obriga a configurar o MFA, porque é um
+administrador (regra 1), e a chave é gerada pelo GoTrue. Tudo em `docs/docker.md`.
+
+**O que falta nesta tarefa:** só o job `images` correr no GitHub, o que depende de abrir o pull request.
+
+**Atenção, uma coisa que não é do projeto:** ao arrancar o Docker Desktop subiu também um contentor de
+outro projeto seu, `baquirxxxx-postgres-1`, na porta 55433 — era a porta fixa do `test-integration.sh`,
+que por isso falhava. O script passou a procurar uma porta livre, mas o contentor continua a correr: pare-o
+se não precisar dele (`docker stop baquirxxxx-postgres-1`). Não o parei por não ser meu.
+
+### Sessão anterior (2026-12-04, Mac novo)
 
 **Estado exato.**
-- Tudo está em `origin/main`, com o CI verde.
-- Última tarefa concluída: os testes de isolamento entre empresas (T-BE-11). A fase 2 cumpre o critério de saída.
-- Não há trabalho a meio nem alterações por commitar.
+- **Tudo commitado e empurrado** a 2026-12-04 e a 2026-12-08, no branch `testes-locais-e-pendencias` (14 commits temáticos, 114 ficheiros). **Falta abrir o pull request** — sem ele o CI não corre, porque o workflow só dispara em `push` para `main` e em `pull_request`: https://github.com/Bauirxx/nfcproject/pull/new/testes-locais-e-pendencias. Em `main` não foi tocado nada, por isso o Render ainda não fez deploy. Em local, verde: `typecheck`, `lint`, `pnpm test` (593), `test:e2e` (54), `scripts/test-migrations.sh`, `scripts/test-integration.sh` (45 testes de integração), build e orçamento do bundle.
+- **As correções dos cabeçalhos da API e do limite do corpo só valem depois do deploy**, e o deploy só acontece quando o branch entrar em `main`. Até lá a produção continua a anunciar a CSP com `unsafe-inline`, o `X-Frame-Options: SAMEORIGIN` e a responder 500 a corpos acima de 100 KB. Depois do deploy, correr `scripts/check-production.sh`: as 26 verificações têm de passar.
+- Última tarefa: **T-BE-16, testes de integração sem Supabase** (ADR-0028), concluída: **45 dos 46** testes de integração passaram a correr contra um PostgreSQL temporário local e no CI, incluindo todos os de isolamento entre empresas e o da reposição do MFA, que nunca tinha sido executado. O critério de saída da fase 2 deixou de depender de quem tem as credenciais. Fica um caso a precisar do `.env`: a ida e volta por HTTPS ao Supabase Storage. Antes: **T-BE-15, espelho de `app.users` e teste das migrações** (ADR-0027, fase A), em testes — falta ao dono aplicar a 0006 e ler o relatório. Antes: **T-BE-14, gravação dos chips** (ADR-0026), em testes — falta ao dono gravar o primeiro chip, e isso só depois do domínio próprio. Antes: **T-BE-13, verificação da borda em produção** (ADR-0025), em testes — falta correr o script depois do deploy. Antes: **T-FE-27, testes de ponta a ponta com Playwright** (ADR-0024), concluída, que fecha também a T-FE-01. Antes, na mesma sessão: T-FE-26 (axe), a reposição do MFA por um administrador (T-BE-12, ADR-0023) e os scripts de cópia de segurança em bash (`scripts/backup/*.sh`), com a primeira cópia real feita e verificada a 2026-11-20.
+- **Por commitar**, por área: Playwright (`apps/web/playwright.config.ts`, `apps/web/e2e/`), acessibilidade (`apps/web/src/test/{axe.ts,accessibility.test.tsx}`), reposição do MFA (`packages/shared/src/{permissions,constants}.ts`, `schemas/companies.ts`, `apps/api/src/{members,supabase}/*`, `apps/web/src/features/companies/reset-admin-mfa-dialog.tsx`, `supabase/migrations/0005_audit_mfa_reset.sql`), correções de contraste e de nome acessível (`apps/web/src/styles/{index.css,tokens.test.ts}`, `shared/components/ui/{color-field,confirm-dialog}.tsx`, `shared/i18n/panel/common.ts`, `tsconfig*.json`), `asyncUtilTimeout` (`apps/web/src/test/setup.ts`), o job `e2e` (`.github/workflows/ci.yml`), o espelho de `app.users` (`supabase/migrations/{0001_foundation,0006_espelho_de_users}.sql`, `scripts/test-migrations.sh`, job `migrations` no CI), os testes de integração sem Supabase (`scripts/lib/postgres-temporario.sh`, `scripts/test-integration.sh`, `apps/api/src/test/integration.ts`, `apps/api/src/database/database.service{,.test}.ts`, `apps/api/src/common/isolation.integration.test.ts`, `apps/api/src/uploads/uploads.integration.test.ts`, passo novo no job «Base de dados»), a gravação dos chips (`docs/gravacao-dos-chips.md`, `packages/shared/src/schemas/cards.ts`, `apps/api/src/cards/cards.controller{,.test,.integration.test}.ts`, `apps/web/src/features/cards/card-detail-page{,.test}.tsx`, `apps/web/src/mocks/handlers/cards.ts`), a verificação da borda (`scripts/check-production.sh`, `apps/api/src/main.ts`, `apps/api/src/common/{security-headers,request-body}{,.test}.ts`, `apps/api/src/public/public.controller{,.test}.ts`, `packages/shared/src/constants.ts`), os scripts de backup e a documentação (ADR-0023, ADR-0024, ADR-0025, grafo, requisitos, backup, incidentes, deploy, modelo de ameaças).
+
+**Ações que só o dono pode fazer, por ordem de urgência.**
+1. **Aplicar as migrações.** Atalho novo: cole `supabase/aplicar-pendentes.sql` inteiro no SQL Editor — junta a `0001` corrigida, a `0005` e a `0006` por ordem, e foi testado contra um cluster com o estado da produção. Uma a uma, se preferir: **`0005_audit_mfa_reset.sql` e `0006_espelho_de_users.sql`.** Sem a 0005, a ação `member.mfa_reset` é recusada pelo `check` de `app.audit_logs` e a reposição do MFA falha. A 0006 não muda comportamento, mas **leia o relatório que ela mostra no fim** (`docs/deploy.md`, secção 7): cada linha é uma conta que precisa de uma decisão sua. Reaplique também a `0001_foundation.sql`: foi corrigida (idempotente e com as políticas restritas ao `app_backend`), e agora pode correr-se mais do que uma vez.
+2. **Preencher `apps/api/.env`** (está com 0 bytes). Já não é preciso para os testes de integração — 45 dos 46 correm sem ele (`scripts/test-integration.sh`) —, mas é para o 46.º (a ida e volta por HTTPS ao Supabase Storage) e para arrancar o backend aqui.
+3. **INC-0001:** rodar a palavra-passe do `app_backend`.
+4. **Copiar a cópia de segurança para fora do Mac** e fazer o primeiro restauro de teste (`docs/backup.md`, secção 3).
+5. Configurar os modelos de email e os Redirect URLs no Supabase Auth; proteger o `main` no GitHub e pôr o Render em «After CI Checks Pass».
 
 **1. Preparar o PC de casa (uma vez)**
 1. `git pull`, depois `nvm use 24.22.2`, `corepack enable` e `pnpm install --frozen-lockfile`.
@@ -330,36 +587,49 @@ Verificado a 2026-11-19:
    - `DATABASE_URL`: Session pooler, papel `app_backend`;
    - `SUPABASE_SERVICE_ROLE_KEY`;
    - `RESEND_API_KEY` e `ALERT_EMAIL_TO`;
-   - locais, nunca as do Render: `PUBLIC_APP_URL=http://localhost:5173`, `TRUST_PROXY_HOPS=0` e um `IP_HASH_SECRET` próprio (48 bytes aleatórios em base64url).
+   - locais, nunca as do Render: `PUBLIC_APP_URL=http://127.0.0.1:5173` (**não** `localhost`: o Vite serve em `127.0.0.1` e é essa a origem que o browser envia; com `localhost` o `CsrfGuard` recusa todos os POST com `origin_invalid`), `TRUST_PROXY_HOPS=0` e um `IP_HASH_SECRET` próprio (48 bytes aleatórios em base64url).
 
    Variável presente mas vazia = o backend não arranca: comente as que não tiver. Modelo em `apps/api/.env.example`.
 3. **Hook de pre-commit (opcional, recomendado).** Instale o gitleaks 8.30.1, verificando o checksum, e corra `git config core.hooksPath scripts/hooks` (`docs/ci.md`, secção 2).
-4. **Para as cópias de segurança:** instale o PostgreSQL 17 command line tools (`docs/backup.md`, secção 1).
+4. **Para as cópias de segurança:** instale as ferramentas do seu sistema (`docs/backup.md`, secção 1): no Windows o PostgreSQL 17 command line tools; no Mac já estão instaladas (`brew install gnupg postgresql@17`, feito a 2026-11-20).
 5. **Verificar:**
    - `pnpm typecheck && pnpm lint && pnpm test`;
-   - em `apps/api`, com `DB_INTEGRATION=1`: `pnpm exec vitest run`. Esperado: 158/158.
+   - `scripts/test-migrations.sh` e `scripts/test-integration.sh`: não precisam de `.env` nem de rede, só do PostgreSQL 17 instalado;
+   - em `apps/api`, com `DB_INTEGRATION=1`: `pnpm exec vitest run`. Corre os 46 contra o Supabase do `.env` (o `testAccounts()` passa a criar as contas no Supabase Auth); é o único modo que corre a ida e volta por HTTPS ao Storage.
 
 **2. Ações do dono, por urgência**
+0. **Aplicar a migração `supabase/migrations/0005_audit_mfa_reset.sql`** (SQL Editor do Supabase). Sem ela, a reposição do MFA não fica registada em `audit_logs`.
 1. **INC-0001: trocar a palavra-passe do `app_backend`.** Ficou exposta numa captura de ecrã a 2026-11-18. Passos:
    - SQL Editor: `alter role app_backend with password '…'`;
    - atualizar o `DATABASE_URL` no Render e no `.env` dos dois PCs;
    - fechar o INC-0001 em `docs/incident-response.md`.
-2. **Primeira cópia de segurança.** No plano Free não existe nenhuma: `scripts/backup/backup-db.ps1`, e a cópia vai para um disco externo.
+2. **Cópias de segurança:** a primeira foi feita a 2026-11-20 com o `backup-db.sh`. Falta **levá-la para fora do Mac** (disco externo ou outra máquina) e fazer o primeiro teste de restauro num projeto Supabase separado (`docs/backup.md`, secção 3). Repetir a cópia pelo menos uma vez por semana e sempre antes de uma migração.
 3. **GitHub e Render:** proteger a `main` (os 5 jobs), ativar os alertas do Dependabot e, no Render, Auto-Deploy «After CI Checks Pass» (`docs/ci.md`, secção 1).
 4. **Supabase Auth:** modelos de email (Reset Password, Invite user), Site URL e Redirect URLs `/definir-password` e `/convite` (`docs/deploy.md`, secções 4 e 5).
 5. **Testar o email:** no painel, «Enviar contacto» por email para o **email da conta Resend**. Até haver domínio, é o único destino que o Resend entrega. Deve chegar com o VCF em anexo.
 6. **Plano de incidentes:** preencher os contactos (secção 1).
-7. **Chips NFC:** dizer o modelo (NTAG213, 215 ou 216?) e a aplicação de gravação, para eu escrever o procedimento com o bloqueio contra regravação.
+7. **Chips NFC:** nada a decidir — o procedimento está em `docs/gravacao-dos-chips.md` e serve qualquer NTAG21x (o 213 basta). Compre os chips quando quiser, mas **só grave os definitivos depois do domínio próprio**: o endereço fica no chip para sempre.
 8. **PC do trabalho:** o disco C está cheio (0 MB livres antes da limpeza; ~400 MB depois). Convém libertar espaço.
 
-**3. Próximas tarefas (Claude), por ordem.** Ver «Próxima tarefa, por ordem» abaixo.
+**3. Para ver o sistema a correr neste Mac, sem segredos** (`docs/desenvolvimento-local.md`):
+- `pnpm dev` — painel completo com a API simulada e as contas de demonstração. Verificado a 2026-12-04: login, 20 cartões, perfis e estatísticas, sem erros de consola.
+- `scripts/dev-local.sh` + `API_MOCKING=false pnpm dev` — a página pública servida pelo **backend real** contra PostgreSQL local, com a RLS ligada. Verificado: a página, o VCF (vCard 4.0 com o link do cartão), o cartão bloqueado a devolver a página neutra com 404, o contacto privado ausente da página e do VCF, e o evento `view` registado com o IP só em hash. O login não funciona neste modo: precisa do Supabase Auth.
 
-**4. Notas de ambiente.**
+**4. Próximas tarefas (Claude), por ordem.** Ver «Próxima tarefa, por ordem» abaixo.
+
+**5. Notas de ambiente.**
 - **PC do trabalho:**
   - o Node 24 portátil, o gitleaks e o osv-scanner ficam no scratchpad, e a limpeza do Windows apaga-os; reinstalar sempre com checksum;
   - o Bash não tem rede: push e chamadas de rede pelo PowerShell;
   - o hook de pre-commit está ativo (`core.hooksPath`), por isso os commits precisam do gitleaks no PATH.
-- **Integração:** os testes contra o Supabase real criam e apagam dados de teste (empresas `co_it_*`, `co_its_*`, `co_iso_*`) e duas contas temporárias no Supabase Auth. Não usam dados reais.
+- **Mac (arm64, macOS 27.2.1; preparado a 2026-11-20):**
+  - Node 24.22.2 em `~/.local/opt/node` (tarball oficial do nodejs.org, SHA-256 verificado; `~/.local/opt/node` é um link para a pasta da versão), com o PATH exportado no `~/.zshrc` (o ficheiro não existia);
+  - pnpm 12.17.0 por corepack; `pnpm install --frozen-lockfile` e `pnpm check` verificados neste Mac: typecheck, lint e 499 testes (90 shared + 114 api + 295 web), 44 ignorados por serem de integração;
+  - Homebrew 7.0.15 (instalador oficial assinado e notarizado, pelo dono), com `gnupg` 2.5.24 e `postgresql@17` (17.12): o `gpg` e o `pg_dump` necessários às cópias de segurança. O `postgresql@17` é keg-only, por isso o PATH `/opt/homebrew/opt/postgresql@17/bin` está no `~/.zshrc`; o formula criou um cluster local em `/opt/homebrew/var/postgresql@17` que **não é usado e não corre como serviço** (`brew services`: none). Desde a T-BE-16, o **servidor** (`initdb`, `pg_ctl`) também é usado: `scripts/test-migrations.sh` e `scripts/test-integration.sh` criam clusters temporários em `mktemp -d`, nas portas 55432 e 55433, e apagam-nos no fim;
+  - **falta `apps/api/.env`** (sem ele o backend local não arranca e o caso do Supabase Storage fica ignorado; os outros 45 testes de integração correm com `scripts/test-integration.sh`). Atenção: existe um `apps/.env` vazio, no lugar errado, que nada lê;
+  - as cópias de segurança correm aqui com `scripts/backup/backup-db.sh` (o `.ps1` é só para Windows); `shellcheck` 0.11.0 também instalado, para `scripts/backup/test-backup-scripts.sh`;
+  - gpg: `pinentry-mac` configurado em `~/.gnupg/gpg-agent.conf` (janela gráfica; o `pinentry-curses` falha neste Mac) e `GPG_TTY` no `~/.zshrc`. O Keychain está desativado de propósito, por isso a frase-passe das cópias é pedida sempre.
+- **Integração:** `scripts/test-integration.sh` não toca em nada remoto (cluster temporário, apagado no fim). Com `DB_INTEGRATION=1` contra o Supabase real, os testes criam e apagam dados de teste (empresas `co_it_*`, `co_itc_*`, `co_itp_*`, `co_its_*`, `co_iso_*`) e duas contas temporárias no Supabase Auth; não usam dados reais, mas um teste interrompido a meio deixa lixo.
 - **Commits:** em português sem acentos, terminados com a linha `Co-Authored-By`.
 
 ### Histórico das sessões anteriores
@@ -381,20 +651,13 @@ Verificado a 2026-11-19:
 
 ### Próxima tarefa, por ordem
 
-1. **Reposição do MFA por um administrador** (T-BE nova; decisão do dono, ADR-0016).
-   - **Endpoint e ecrã:**
-     - endpoint: platform_admin para administradores de empresa, company_admin para membros da sua empresa;
-     - o ecrã de membros ganha a ação «Repor MFA», com confirmação.
-   - **Comportamento:**
-     - apaga os fatores no Supabase com o `SupabaseAdminService.auth.admin.mfa`, sem mexer na service_role fora desse serviço;
-     - termina as sessões e regista `audit_logs`.
-   - **Testes:** posse/isolamento (404 entre empresas) e testes unitários. Também é preciso atualizar o cenário 5.2 do plano de incidentes.
-   - **Antes de implementar:** STRIDE (elevação de privilégio), ADR e confirmar a ação nova da auditoria em `AUDIT_ACTIONS`.
-2. **Procedimento de gravação dos chips NFC** (regra 4), quando o dono indicar o modelo do chip e a aplicação de gravação. Fica em `docs/`, com o URL `/c/<token>` copiado do painel, o bloqueio permanente, a verificação depois de bloquear e o registo.
-3. **Papel e empresa a partir de `app.users`** (regra 2). Ler na sessão e manter o `app_metadata` só como espelho; inclui uma migração para as contas antigas, por exemplo o platform_admin inicial.
+1. ~~Reposição do MFA por um administrador~~ — **feita a 2026-11-20** (T-BE-12, ADR-0023), e o caso de isolamento de `isolation.integration.test.ts` **passou a correr a 2026-12-04** (T-BE-16): nada em falta.
+2. ~~Procedimento de gravação dos chips NFC~~ — **feito a 2026-12-02** (T-BE-14, ADR-0026, `docs/gravacao-dos-chips.md`). Falta só o dono gravar o primeiro chip, depois do domínio próprio.
+3. ~~Papel e empresa a partir de `app.users`: fase B~~ — **feita a 2026-12-09** (T-BE-20, ADR-0027). Falta ao dono aplicar o `supabase/aplicar-pendentes.sql` (agora inclui a 0007) ANTES de o deploy entrar em produção.
 4. **Confirmar o `TRUST_PROXY_HOPS=2`** com um pedido em produção e o log.
-5. **T-FE-26/27:** axe e Playwright.
-6. **Em cada passo:** atualizar `docs/codebase-graph.md`, `docs/requirements.md` e este ficheiro; só marcar Concluída o que cumprir a Definition of Done.
+5. **Correr `scripts/check-production.sh` depois do próximo deploy** (critério 1 da T-BE-13). Quatro das 26 verificações falham hoje porque as correções ainda não estão publicadas.
+6. ~~T-FE-26 (axe)~~, ~~T-FE-27 (Playwright)~~ e ~~T-BE-16 (integração sem Supabase)~~ — **feitas** (2026-11-20, 2026-12-02 e 2026-12-04). Com a T-FE-27 fechou também a T-FE-01. A RNF-FE-09 está cumprida. **Quando o CI correr os passos novos pela primeira vez**, confirmar que passam também no runner: o job `e2e` (mais lento do que este Mac; há `retries: 1`) e o passo de integração do job «Base de dados» (liga ao serviço `postgres` com `scram-sha-256`, ao contrário do cluster local que usa `trust`).
+7. **Em cada passo:** atualizar `docs/codebase-graph.md`, `docs/requirements.md` e este ficheiro; só marcar Concluída o que cumprir a Definition of Done.
 
 ### Passos para retomar
 

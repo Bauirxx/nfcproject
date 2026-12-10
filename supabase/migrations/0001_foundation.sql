@@ -1,5 +1,6 @@
 -- NFC Business — Fundação da base de dados (fase 1 do CLAUDE.md, regra 3).
 -- Aplicar no Supabase: SQL Editor -> colar -> Run. Depois confirmar as tabelas em Table Editor (schema `app`).
+-- Pode correr-se mais do que uma vez (verificado por `scripts/test-migrations.sh`).
 --
 -- Princípios (CLAUDE.md, regra 3):
 --   * As tabelas ficam no schema `app`, fora da Data API (não expor `app` nas Exposed schemas das API Settings).
@@ -117,23 +118,38 @@ alter table app.users     enable row level security;
 alter table app.profiles  enable row level security;
 alter table app.cards     enable row level security;
 
+-- As políticas são sempre `to app_backend`, nunca para `public`: uma política sem cláusula `to` é, para o
+-- PostgreSQL, uma política `to public`, que se aplica a todos os papéis — incluindo `anon` e
+-- `authenticated`, que a regra 3 não quer. Até 2026-12-04 estas políticas não tinham o `to`, e era a
+-- migração 0002 que as corrigia a seguir (`alter policy … to app_backend`). Não havia exposição, porque
+-- as duas migrações estão sempre aplicadas em conjunto; mas esta deixa de depender da seguinte para
+-- estar correta, o que importa num restauro parcial.
+--
+-- Cada política é recriada (`drop policy if exists`), para esta migração se poder correr mais do que uma
+-- vez — por exemplo ao recuperar de um restauro (`docs/backup.md`).
+
 -- Leitura: platform_admin vê tudo; os restantes só a sua empresa.
-create policy companies_read on app.companies for select
+drop policy if exists companies_read on app.companies;
+create policy companies_read on app.companies for select to app_backend
   using (current_setting('app.is_platform_admin', true) = 'true' or id = current_setting('app.company_id', true));
 -- Escrita de empresas: só platform_admin.
-create policy companies_write on app.companies for all
+drop policy if exists companies_write on app.companies;
+create policy companies_write on app.companies for all to app_backend
   using (current_setting('app.is_platform_admin', true) = 'true')
   with check (current_setting('app.is_platform_admin', true) = 'true');
 
-create policy users_rw on app.users for all
+drop policy if exists users_rw on app.users;
+create policy users_rw on app.users for all to app_backend
   using (current_setting('app.is_platform_admin', true) = 'true' or company_id = current_setting('app.company_id', true))
   with check (current_setting('app.is_platform_admin', true) = 'true' or company_id = current_setting('app.company_id', true));
 
-create policy profiles_rw on app.profiles for all
+drop policy if exists profiles_rw on app.profiles;
+create policy profiles_rw on app.profiles for all to app_backend
   using (current_setting('app.is_platform_admin', true) = 'true' or company_id = current_setting('app.company_id', true))
   with check (current_setting('app.is_platform_admin', true) = 'true' or company_id = current_setting('app.company_id', true));
 
-create policy cards_rw on app.cards for all
+drop policy if exists cards_rw on app.cards;
+create policy cards_rw on app.cards for all to app_backend
   using (current_setting('app.is_platform_admin', true) = 'true' or company_id = current_setting('app.company_id', true))
   with check (current_setting('app.is_platform_admin', true) = 'true' or company_id = current_setting('app.company_id', true));
 

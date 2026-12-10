@@ -6,5 +6,7 @@
       "@/*": ["./src/*"]
     }
   },
-  "include": ["src"]
+  "include": ["src"],
+  // Leem ficheiros do disco, logo correm em Node: ficam no tsconfig.node.json.
+  "exclude": ["src/styles/tokens.test.ts", "src/test/security-headers.test.ts"]
 }

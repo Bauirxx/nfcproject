@@ -1,0 +1,638 @@
+// Verificação funcional do stack em Docker (ADR-0029), pelos endpoints a sério.
+//
+// Isto é o que antes se fazia à mão com `curl` depois de levantar o stack. Como teste repetível, prova
+// coisas que nenhum teste automático do repositório prova, porque exigem a plataforma inteira de pé:
+//
+//   - o login contra o **Supabase Auth a sério** (não um duplo), com os cookies da regra 1;
+//   - o **MFA TOTP de ponta a ponta**: inscrição, código errado recusado, código certo aceito, e o
+//     segundo passo de um login seguinte (regra 1);
+//   - o **CSRF** (regra 7): sem cabeçalho e com a origem errada, o pedido não passa;
+//   - o **RBAC** e a verificação de posse (regra 2), com sessões reais de papéis diferentes;
+//   - o **isolamento entre empresas** pela API, não só pela RLS: a Acme pede um recurso da Beta e recebe
+//     404 — o mesmo que receberia se não existisse;
+//   - a **página pública** e o **VCF** gerados pelo servidor, sem campos privados (regra 4);
+//   - os **uploads de imagens** e o **envio por email** com os substitutos locais do ADR-0030: a foto
+//     percorre pedido, bytes, re-codificação e publicação, e o email fica em `.docker/emails`.
+//
+// **Não depende de dados semeados** (ADR-0031): a plataforma começa vazia, como em produção. A
+// verificação cria a sua própria conta de plataforma, cria duas empresas **pela API**, põe uma palavra-passe
+// nos administradores que o backend convidou, e só então começa a verificar. Tudo o que cria é apagado no
+// fim (as contas aqui; as empresas pelo `docker-verificar.sh`, porque a API não tem DELETE de empresas —
+// de propósito: o histórico não se reescreve).
+//
+// Não precisa de segredos: as chaves vêm de `.docker/env`, e as palavras-passe são geradas por execução.
+import { readdirSync, readFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { crc32, deflateSync } from 'node:zlib';
+import { generateTotp } from '../../apps/web/src/mocks/totp.ts';
+
+const BASE = process.env.BASE_URL ?? 'http://127.0.0.1:8080';
+const GOTRUE = process.env.GOTRUE_URL ?? 'http://127.0.0.1:54321/auth/v1';
+// `randomBytes` e não `Math.random()`: o sufixo entra na palavra-passe das contas que esta verificação
+// cria no GoTrue, e um gerador previsível numa credencial é um defeito mesmo num ambiente local.
+const SUFIXO = randomBytes(4).toString('hex');
+
+function lerEnv(caminho) {
+  const valores = {};
+  for (const linha of readFileSync(caminho, 'utf8').split('\n')) {
+    const limpa = linha.trim();
+    if (limpa === '' || limpa.startsWith('#')) continue;
+    const corte = limpa.indexOf('=');
+    if (corte > 0) valores[limpa.slice(0, corte)] = limpa.slice(corte + 1);
+  }
+  return valores;
+}
+
+const CHAVE = lerEnv('.docker/env').SERVICE_ROLE_KEY;
+if (!CHAVE) {
+  console.error('Falta SERVICE_ROLE_KEY em .docker/env. Corra scripts/docker-local.sh primeiro.');
+  process.exit(1);
+}
+const adminGoTrue = { apikey: CHAVE, Authorization: `Bearer ${CHAVE}`, 'Content-Type': 'application/json' };
+
+/**
+ * PNG opaco de `lado`x`lado`, montado à mão (cabeçalho, IHDR, IDAT comprimido e IEND, cada um com o seu
+ * CRC). É a forma de ter uma imagem que a libvips aceita sem trazer o `sharp` para dentro deste script.
+ */
+function pngSolido(lado = 4) {
+  const trecho = (tipo, dados) => {
+    const corpo = Buffer.concat([Buffer.from(tipo, 'ascii'), dados]);
+    const tamanho = Buffer.alloc(4);
+    tamanho.writeUInt32BE(dados.length);
+    const soma = Buffer.alloc(4);
+    soma.writeUInt32BE(crc32(corpo));
+    return Buffer.concat([tamanho, corpo, soma]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(lado, 0);
+  ihdr.writeUInt32BE(lado, 4);
+  ihdr[8] = 8; // 8 bits por canal
+  ihdr[9] = 2; // RGB sem paleta
+  const linhas = [];
+  for (let y = 0; y < lado; y += 1) {
+    const linha = Buffer.alloc(1 + lado * 3); // o primeiro byte é o filtro da linha (0 = nenhum)
+    for (let x = 0; x < lado; x += 1) {
+      linha[1 + x * 3] = 0x33;
+      linha[2 + x * 3] = 0x66;
+      linha[3 + x * 3] = 0xcc;
+    }
+    linhas.push(linha);
+  }
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    trecho('IHDR', ihdr),
+    trecho('IDAT', deflateSync(Buffer.concat(linhas))),
+    trecho('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+/** Distinguir o limite de tentativas de uma falha de verificação: não é um defeito, é a regra 1. */
+class LimiteAtingido extends Error {}
+
+// --------------------------------------------------------------------------------------------------
+// Cliente HTTP com o seu próprio frasco de cookies: cada papel tem uma sessão independente, como teria
+// em browsers diferentes. O token CSRF está ligado ao cookie de acesso, por isso relê-se depois do login.
+// --------------------------------------------------------------------------------------------------
+class Cliente {
+  constructor(nome) {
+    this.nome = nome;
+    this.cookies = new Map();
+    this.atributos = new Map();
+    this.csrf = null;
+  }
+
+  #guardar(resposta) {
+    for (const posto of resposta.headers.getSetCookie?.() ?? []) {
+      const [par, ...resto] = posto.split(';');
+      const corte = par.indexOf('=');
+      const chave = par.slice(0, corte);
+      const valor = par.slice(corte + 1);
+      if (valor === '') this.cookies.delete(chave);
+      else this.cookies.set(chave, valor);
+      this.atributos.set(chave, resto.map((a) => a.trim()).join('; '));
+    }
+  }
+
+  async pedir(caminho, { metodo = 'GET', corpo, origem = BASE, csrf = true, cabecalhos = {} } = {}) {
+    const envio = { ...cabecalhos };
+    if (this.cookies.size > 0) {
+      envio.cookie = [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
+    }
+    if (origem !== null) envio.origin = origem;
+    if (corpo !== undefined) envio['content-type'] = 'application/json';
+    if (csrf && this.csrf) envio['x-csrf-token'] = this.csrf;
+
+    const resposta = await fetch(`${BASE}${caminho}`, {
+      method: metodo,
+      headers: envio,
+      body: corpo === undefined ? undefined : JSON.stringify(corpo),
+      redirect: 'manual',
+    });
+    this.#guardar(resposta);
+    const texto = await resposta.text();
+    let dados;
+    try {
+      dados = JSON.parse(texto);
+    } catch {
+      dados = texto;
+    }
+    return { status: resposta.status, dados, texto, cabecalhos: resposta.headers };
+  }
+
+  /** PUT de bytes (os uploads não são JSON): mesmos cookies, mesmo token CSRF, mesma origem. */
+  async enviarBytes(caminho, bytes, tipo) {
+    const envio = { 'content-type': tipo, origin: BASE };
+    if (this.cookies.size > 0) envio.cookie = [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
+    if (this.csrf) envio['x-csrf-token'] = this.csrf;
+    const resposta = await fetch(`${BASE}${caminho}`, { method: 'PUT', headers: envio, body: bytes });
+    this.#guardar(resposta);
+    return { status: resposta.status, texto: await resposta.text() };
+  }
+
+  /** Relê a sessão para apanhar o token CSRF da sessão atual. */
+  async sessao() {
+    const { dados } = await this.pedir('/api/auth/session');
+    this.csrf = dados.csrfToken ?? null;
+    return dados;
+  }
+
+  async entrar(email, password) {
+    await this.sessao();
+    const resposta = await this.pedir('/api/auth/login', { metodo: 'POST', corpo: { email, password } });
+    // Regra 1: 5 tentativas por minuto por IP. Esta verificação faz 5 logins, por isso duas execuções
+    // seguidas no mesmo minuto esgotam o orçamento. Sem isto, o 429 propagava-se como vinte falhas
+    // sem relação aparente — foi o que aconteceu a primeira vez.
+    if (resposta.status === 429) {
+      throw new LimiteAtingido(
+        `o limite de 5 tentativas de login por minuto por IP foi atingido (regra 1, a funcionar).\n` +
+          `  Espere um minuto, ou reinicie o backend para limpar o contador em memória:\n` +
+          `    docker compose --env-file .docker/env restart api`,
+      );
+    }
+    await this.sessao();
+    return resposta;
+  }
+}
+
+// --------------------------------------------------------------------------------------------------
+// Arnês mínimo. Cada verificação é uma afirmação sobre o sistema, com o motivo ao lado.
+// --------------------------------------------------------------------------------------------------
+let passaram = 0;
+const falhas = [];
+
+function igual(obtido, esperado, nome) {
+  const ok = JSON.stringify(obtido) === JSON.stringify(esperado);
+  if (ok) {
+    passaram += 1;
+    console.log(`  \u001b[32mOK\u001b[0m   ${nome}`);
+  } else {
+    falhas.push(nome);
+    console.log(`  \u001b[31mFALHA\u001b[0m ${nome}\n        esperado: ${JSON.stringify(esperado)}\n        obtido:   ${JSON.stringify(obtido)}`);
+  }
+}
+
+const certo = (condicao, nome) => igual(Boolean(condicao), true, nome);
+const secao = (titulo) => console.log(`\n${titulo}`);
+
+// --------------------------------------------------------------------------------------------------
+// Fixtures: contas e recursos criados por esta execução, apagados no fim.
+// --------------------------------------------------------------------------------------------------
+const criadas = [];
+
+async function criarConta(email, password, role, empresa, nome) {
+  const resposta = await fetch(`${GOTRUE}/admin/users`, {
+    method: 'POST',
+    headers: adminGoTrue,
+    body: JSON.stringify({
+      email,
+      password,
+      email_confirm: true,
+      app_metadata: { role, company_id: empresa },
+      user_metadata: { name: nome },
+    }),
+  });
+  if (!resposta.ok) throw new Error(`criar ${email}: ${resposta.status} ${await resposta.text()}`);
+  const { id } = await resposta.json();
+  criadas.push(id);
+  return id;
+}
+
+/** Procura uma conta pelo email (as que o backend criou ao convidar o administrador de uma empresa). */
+async function contaPorEmail(email) {
+  const resposta = await fetch(`${GOTRUE}/admin/users?filter=${encodeURIComponent(email)}`, { headers: adminGoTrue });
+  if (!resposta.ok) throw new Error(`procurar ${email}: ${resposta.status}`);
+  const { users = [] } = await resposta.json();
+  return users.find((u) => u.email?.toLowerCase() === email.toLowerCase()) ?? null;
+}
+
+/**
+ * Põe uma palavra-passe numa conta convidada pelo backend — é o que a aceitação do convite faz
+ * (`POST /api/auth/invite/accept`), sem precisar de ir buscar o token ao log do GoTrue.
+ */
+async function definirPassword(email, password) {
+  const conta = await contaPorEmail(email);
+  if (!conta) throw new Error(`o convite não criou a conta ${email}`);
+  const resposta = await fetch(`${GOTRUE}/admin/users/${conta.id}`, {
+    method: 'PUT',
+    headers: adminGoTrue,
+    body: JSON.stringify({ password, email_confirm: true }),
+  });
+  if (!resposta.ok) throw new Error(`definir a password de ${email}: ${resposta.status}`);
+  criadas.push(conta.id);
+  return conta.id;
+}
+
+async function limpar() {
+  for (const id of criadas) {
+    await fetch(`${GOTRUE}/admin/users/${id}`, { method: 'DELETE', headers: adminGoTrue }).catch(() => {});
+  }
+}
+
+/** Marca uma empresa como criada pela verificação, para o `docker-verificar.sh` a apagar no fim. */
+const PREFIXO_EMPRESA = 'Verificacao';
+const marca = { primaryColor: '#1e40af', accentColor: '#0ea5e9' };
+
+// Palavras-passe desta execução, aleatórias: não há nada fixo com aspeto de credencial neste ficheiro.
+const PASSWORD = `Verificacao#${SUFIXO}${randomBytes(3).toString('hex')}`;
+
+// Emails desta execução. Nada fixo: dois sufixos iguais nunca se cruzam.
+const EMAIL_PLATAFORMA = `verificacao.plataforma.${SUFIXO}@exemplo.test`;
+const EMAIL_EDITOR = `verificacao.editor.${SUFIXO}@exemplo.test`;
+const EMAIL_ADMIN_A = `verificacao.admin.a.${SUFIXO}@exemplo.test`;
+const EMAIL_ADMIN_B = `verificacao.admin.b.${SUFIXO}@exemplo.test`;
+
+try {
+  // ------------------------------------------------------------------------------------------------
+  secao('0. Preparar: a plataforma começa vazia, como em produção (ADR-0031)');
+
+  // A primeira conta é um `platform_admin`, criado pela rota de administração do Auth — é o que o
+  // `docker-local.sh` faz, porque não há registo público (regra 1). Daí em diante é tudo pela API.
+  await criarConta(EMAIL_PLATAFORMA, PASSWORD, 'platform_admin', null, 'Plataforma de verificação');
+  const plataforma = new Cliente('plataforma');
+  const entradaPlataforma = await plataforma.entrar(EMAIL_PLATAFORMA, PASSWORD);
+  igual(entradaPlataforma.dados?.status, 'authenticated', 'o platform_admin entra');
+  igual(entradaPlataforma.dados?.user?.mfaRequired, true, 'e o MFA é obrigatório no papel dele (regra 1)');
+
+  const semSegundoFator = await plataforma.pedir('/api/companies', {
+    metodo: 'POST',
+    corpo: { name: `${PREFIXO_EMPRESA} X ${SUFIXO}`, contactEmail: EMAIL_PLATAFORMA, adminEmail: EMAIL_ADMIN_A, brand: marca },
+  });
+  certo(semSegundoFator.status === 401 || semSegundoFator.status === 403, 'e sem o segundo fator não cria empresas');
+
+  const inscricaoPlataforma = await plataforma.pedir('/api/auth/mfa/setup', { metodo: 'POST' });
+  const segredoPlataforma = inscricaoPlataforma.dados?.secret;
+  certo(typeof segredoPlataforma === 'string', 'a inscrição no MFA devolve a chave');
+  const confirmaPlataforma = await plataforma.pedir('/api/auth/mfa/confirm', {
+    metodo: 'POST',
+    corpo: { code: await generateTotp(segredoPlataforma) },
+  });
+  certo(confirmaPlataforma.status < 300, 'e o código certo ativa-o');
+  await plataforma.sessao();
+
+  const criarEmpresa = (letra, emailAdmin) =>
+    plataforma.pedir('/api/companies', {
+      metodo: 'POST',
+      corpo: {
+        name: `${PREFIXO_EMPRESA} ${letra} ${SUFIXO}`,
+        contactEmail: `geral.${letra.toLowerCase()}.${SUFIXO}@exemplo.test`,
+        adminEmail: emailAdmin,
+        brand: marca,
+      },
+    });
+
+  const respostaA = await criarEmpresa('A', EMAIL_ADMIN_A);
+  igual(respostaA.status, 201, 'com MFA, o platform_admin cria a primeira empresa');
+  const empresaA = respostaA.dados?.id;
+  certo(typeof empresaA === 'string' && empresaA.length > 0, 'e o id da empresa é gerado pelo servidor');
+
+  const respostaB = await criarEmpresa('B', EMAIL_ADMIN_B);
+  igual(respostaB.status, 201, 'e uma segunda, para se poder provar o isolamento');
+  const empresaB = respostaB.dados?.id;
+
+  if (!empresaA || !empresaB) throw new Error('as empresas não foram criadas: nada do que vem a seguir provaria algo');
+
+  // Criar a empresa convida o administrador dela (regra 1, `members.invite`). A conta existe já no Auth,
+  // com o papel e a empresa no `app_metadata`; aceitar o convite é escolher a palavra-passe.
+  await definirPassword(EMAIL_ADMIN_B, PASSWORD);
+  const contaAdminA = await contaPorEmail(EMAIL_ADMIN_A);
+  certo(contaAdminA !== null, 'criar a empresa convidou o administrador dela (sem registo público)');
+  igual(contaAdminA?.app_metadata?.role, 'company_admin', 'com o papel company_admin escrito pelo servidor');
+  igual(contaAdminA?.app_metadata?.company_id, empresaA, 'e a empresa certa');
+  if (contaAdminA) criadas.push(contaAdminA.id);
+
+  // O editor da empresa A: é o papel que não gere membros, usado nas secções 2, 3, 6, 7 e 8.
+  await criarConta(EMAIL_EDITOR, PASSWORD, 'company_editor', empresaA, 'Editor de verificação');
+
+  // ------------------------------------------------------------------------------------------------
+  secao('1. Sessão, CSRF e credenciais (regras 1 e 7)');
+
+  const anonimo = new Cliente('anónimo');
+  const inicial = await anonimo.sessao();
+  igual(inicial.user, null, 'sem cookies não há sessão');
+  certo(typeof inicial.csrfToken === 'string' && inicial.csrfToken.length > 20, 'a sessão traz um token CSRF');
+
+  const semToken = new Cliente('sem token');
+  await semToken.sessao();
+  const semCsrf = await semToken.pedir('/api/auth/login', {
+    metodo: 'POST',
+    corpo: { email: EMAIL_EDITOR, password: PASSWORD },
+    csrf: false,
+  });
+  igual(semCsrf.status, 403, 'um POST sem X-CSRF-Token é recusado com 403');
+
+  const outraOrigem = new Cliente('outra origem');
+  await outraOrigem.sessao();
+  const origemMa = await outraOrigem.pedir('/api/auth/login', {
+    metodo: 'POST',
+    corpo: { email: EMAIL_EDITOR, password: PASSWORD },
+    origem: 'https://atacante.exemplo.test',
+  });
+  igual(origemMa.status, 403, 'um POST de outra origem é recusado com 403');
+  igual(origemMa.dados?.error?.code, 'origin_invalid', 'e o motivo é origin_invalid');
+
+  const credenciaisMas = new Cliente('credenciais más');
+  const errada = await credenciaisMas.entrar(EMAIL_EDITOR, 'EstaNaoEAPasswordCerta#1');
+  igual(errada.status, 401, 'uma palavra-passe errada dá 401');
+  igual(errada.dados?.error?.code, 'invalid_credentials', 'com a mensagem genérica, sem dizer o que falhou');
+
+  // ------------------------------------------------------------------------------------------------
+  secao('2. Login a sério e os cookies da regra 1');
+
+  const editor = new Cliente('editor');
+  const entrada = await editor.entrar(EMAIL_EDITOR, PASSWORD);
+  igual(entrada.dados?.status, 'authenticated', 'o company_editor entra');
+  igual(entrada.dados?.user?.role, 'company_editor', 'com o papel que vem do app_metadata');
+  igual(entrada.dados?.user?.companyId, empresaA, 'e a empresa da sessão, não do cliente');
+
+  const acesso = editor.atributos.get('nfc_access') ?? '';
+  const refresh = editor.atributos.get('nfc_refresh') ?? '';
+  certo(/HttpOnly/i.test(acesso), 'o cookie de acesso é HttpOnly (nunca em localStorage)');
+  certo(/SameSite=Strict/i.test(acesso), 'e SameSite=Strict');
+  certo(/HttpOnly/i.test(refresh), 'o cookie de renovação é HttpOnly');
+  certo(/Path=\/api\/auth/i.test(refresh), 'e está restrito a /api/auth, não a todo o site');
+
+  // ------------------------------------------------------------------------------------------------
+  secao('3. RBAC: o company_editor não gere membros nem empresas (regra 2)');
+
+  for (const [rota, esperado] of [
+    ['/api/profiles', 200],
+    ['/api/cards', 200],
+    ['/api/members', 403],
+    ['/api/companies', 403],
+    ['/api/audit', 403],
+  ]) {
+    const { status } = await editor.pedir(rota);
+    igual(status, esperado, `GET ${rota} -> ${esperado}`);
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  secao('4. MFA TOTP de ponta a ponta, contra o Supabase Auth real (regra 1)');
+
+  // É o administrador da empresa B, o que o backend convidou ao criar a empresa. Serve duas coisas de
+  // uma vez: o fluxo do MFA e a criação dos recursos da outra empresa para a secção 5.
+  const admin = new Cliente('admin');
+  const entradaAdmin = await admin.entrar(EMAIL_ADMIN_B, PASSWORD);
+  igual(entradaAdmin.dados?.status, 'authenticated', 'o company_admin entra');
+  igual(entradaAdmin.dados?.user?.mfaRequired, true, 'e o MFA é obrigatório para o papel dele');
+  igual(entradaAdmin.dados?.user?.mfaEnabled, false, 'ainda sem o segundo fator configurado');
+
+  const inscricao = await admin.pedir('/api/auth/mfa/setup', { metodo: 'POST' });
+  certo(inscricao.status < 300, 'a inscrição no MFA responde');
+  const segredo = inscricao.dados?.secret;
+  certo(typeof segredo === 'string' && segredo.length >= 16, 'devolve a chave para a aplicação de autenticação');
+  certo(typeof inscricao.dados?.otpauthUrl === 'string' && inscricao.dados.otpauthUrl.startsWith('otpauth://totp/'), 'e o URI otpauth (o QR é desenhado no cliente, regra 4)');
+
+  const mau = await admin.pedir('/api/auth/mfa/confirm', { metodo: 'POST', corpo: { code: '000000' } });
+  certo(mau.status >= 400, 'um código errado não ativa o MFA');
+
+  const codigo = await generateTotp(segredo);
+  const confirmado = await admin.pedir('/api/auth/mfa/confirm', { metodo: 'POST', corpo: { code: codigo } });
+  certo(confirmado.status < 300, 'o código certo ativa o MFA');
+  await admin.sessao();
+  const depois = await admin.sessao();
+  igual(depois.user?.mfaEnabled, true, 'e a sessão passa a ter o segundo fator');
+
+  const comMfa = await admin.pedir('/api/members');
+  igual(comMfa.status, 200, 'com MFA, o company_admin já gere membros');
+
+  // Segundo login: agora tem de haver um segundo passo.
+  const regresso = new Cliente('admin de novo');
+  const primeiroPasso = await regresso.entrar(EMAIL_ADMIN_B, PASSWORD);
+  igual(primeiroPasso.dados?.status, 'mfa_required', 'num login seguinte, a password já não basta');
+  const bloqueado = await regresso.pedir('/api/members');
+  igual(bloqueado.status, 401, 'e uma sessão a meio não chega ao painel');
+  const segundoPasso = await regresso.pedir('/api/auth/mfa/verify', {
+    metodo: 'POST',
+    corpo: { code: await generateTotp(segredo) },
+  });
+  certo(segundoPasso.status < 300, 'o código do segundo passo completa o login');
+  await regresso.sessao();
+  igual((await regresso.pedir('/api/members')).status, 200, 'e aí sim, o painel abre');
+
+  // ------------------------------------------------------------------------------------------------
+  secao('5. Isolamento entre empresas pela API (regra 2)');
+
+  // Os recursos da empresa B são criados pelo administrador dela, com a sessão completa da secção 4 —
+  // e não por uma conta à parte, para não gastar uma das 5 tentativas de login por minuto (regra 1).
+  const perfilB = await regresso.pedir('/api/profiles', {
+    metodo: 'POST',
+    corpo: { displayName: `Perfil B ${SUFIXO}` },
+  });
+  igual(perfilB.status, 201, 'o administrador da empresa B cria um perfil na sua empresa');
+  const idPerfilB = perfilB.dados?.id;
+
+  const cartaoB = await regresso.pedir('/api/cards', { metodo: 'POST', corpo: { label: `Cartão B ${SUFIXO}` } });
+  igual(cartaoB.status, 201, 'e um cartão');
+  const idCartaoB = cartaoB.dados?.id;
+
+  // Sem isto, tudo o que vem a seguir mediria outra coisa: um 404 de um id que não existe não prova
+  // isolamento nenhum. Foi um defeito real desta verificação, quando a conta ficava a meio do MFA.
+  if (!idPerfilB || !idCartaoB) throw new Error('os recursos da empresa B não foram criados: os 404 abaixo não provariam nada');
+
+  igual((await editor.pedir(`/api/profiles/${idPerfilB}`)).status, 404, 'a empresa A a ler o perfil da B recebe 404, não 403');
+  igual((await editor.pedir(`/api/cards/${idCartaoB}`)).status, 404, 'a empresa A a ler o cartão da B recebe 404');
+  igual(
+    (await editor.pedir(`/api/cards/${idCartaoB}`, { metodo: 'PATCH', corpo: { label: 'Tomado' } })).status,
+    404,
+    'e a tentar alterá-lo também: nem confirma que existe',
+  );
+  igual((await editor.pedir(`/api/cards/${idCartaoB}/block`, { metodo: 'POST' })).status, 404, 'nem a bloqueá-lo');
+
+  const listaA = await editor.pedir('/api/cards');
+  const idsA = (listaA.dados?.items ?? []).map((c) => c.id);
+  certo(!idsA.includes(idCartaoB), 'e a lista da empresa A não inclui o cartão da B');
+
+  // ------------------------------------------------------------------------------------------------
+  secao('6. Ciclo de vida do cartão e a página pública (regra 4)');
+
+  // O perfil da empresa A, criado agora: um contacto público e um privado, para se ver o que sai e o
+  // que não sai na página pública (regra 4). O endereço privado é único desta execução.
+  const EMAIL_PRIVADO = `privado.${SUFIXO}@exemplo.test`;
+  const perfilA = await editor.pedir('/api/profiles', { metodo: 'POST', corpo: { displayName: `Perfil A ${SUFIXO}` } });
+  igual(perfilA.status, 201, 'o editor cria um perfil na sua empresa');
+  const idPerfilA = perfilA.dados?.id;
+  if (!idPerfilA) throw new Error('o perfil da empresa A não foi criado');
+
+  const comContactos = await editor.pedir(`/api/profiles/${idPerfilA}`, {
+    metodo: 'PATCH',
+    corpo: {
+      title: 'Gestora de Conta',
+      contacts: [
+        { id: 'ct_pub', type: 'email', value: `publico.${SUFIXO}@exemplo.test`, isPublic: true },
+        { id: 'ct_priv', type: 'email', value: EMAIL_PRIVADO, isPublic: false },
+      ],
+    },
+  });
+  igual(comContactos.status, 200, 'com um contacto público e outro privado');
+
+  const novo = await editor.pedir('/api/cards', { metodo: 'POST', corpo: { label: `Cartão ${SUFIXO}`, profileId: idPerfilA } });
+  certo(novo.status < 300, 'o editor cria um cartão');
+  const cartao = novo.dados;
+  certo(/^[A-Za-z0-9_-]{22}$/.test(cartao?.token ?? ''), 'com um token de 128 bits em base64url, não sequencial');
+  certo((cartao?.chipUrl ?? '').startsWith(BASE), 'e o endereço do chip montado pelo servidor (ADR-0026)');
+
+  const publico = (caminho) => new Cliente('visitante').pedir(caminho);
+
+  igual((await publico(`/api/public/cards/${cartao.token}`)).status, 404, 'um cartão novo ainda não está ativo: a página pública dá 404');
+  certo((await editor.pedir(`/api/cards/${cartao.id}/activate`, { metodo: 'POST' })).status < 300, 'o editor ativa-o');
+
+  const ativo = await publico(`/api/public/cards/${cartao.token}`);
+  igual(ativo.status, 200, 'e a página pública passa a responder');
+  certo(!ativo.texto.includes(EMAIL_PRIVADO), 'sem o contacto marcado como privado (vista public_profiles)');
+  certo(!/company_id|owner_user_id|companyId/.test(ativo.texto), 'e sem campos internos');
+
+  const vcf = await publico(`/api/public/cards/${cartao.token}/contact.vcf`);
+  igual(vcf.status, 200, 'o VCF é gerado pelo servidor');
+  certo(vcf.texto.includes('BEGIN:VCARD') && vcf.texto.includes('VERSION:4.0'), 'em vCard 4.0 (RFC 6350)');
+  certo(!vcf.texto.includes(EMAIL_PRIVADO), 'e também sem o contacto privado');
+
+  for (const estado of ['lost', 'block']) {
+    certo((await editor.pedir(`/api/cards/${cartao.id}/${estado}`, { metodo: 'POST' })).status < 300, `o editor marca o cartão como ${estado}`);
+    igual((await publico(`/api/public/cards/${cartao.token}`)).status, 404, `e um cartão ${estado} devolve a mesma página neutra com 404`);
+  }
+
+  // ------------------------------------------------------------------------------------------------
+  secao('7. Eventos públicos: lista fechada (regra 6)');
+
+  // O visitante é anónimo mas o endpoint continua atrás do CsrfGuard: precisa do token da sessão
+  // anónima e da origem certa (regra 7). É o que o frontend faz.
+  // O cartão da secção 6 terminou bloqueado, por isso os eventos usam um cartão ativo criado agora.
+  const paraEventos = await editor.pedir('/api/cards', {
+    metodo: 'POST',
+    corpo: { label: `Cartão de eventos ${SUFIXO}`, profileId: idPerfilA },
+  });
+  await editor.pedir(`/api/cards/${paraEventos.dados?.id}/activate`, { metodo: 'POST' });
+  const tokenAtivo = paraEventos.dados?.token;
+  if (!tokenAtivo) throw new Error('não foi possível criar o cartão para os eventos');
+
+  const visitante = new Cliente('visitante');
+  await visitante.sessao();
+  const foraDaLista = await visitante.pedir('/api/public/events', {
+    metodo: 'POST',
+    corpo: { type: 'roubar_dados', token: tokenAtivo },
+  });
+  certo(foraDaLista.status >= 400, 'um tipo de evento fora da lista é recusado');
+  const valido = await visitante.pedir('/api/public/events', {
+    metodo: 'POST',
+    corpo: { type: 'view', token: tokenAtivo },
+  });
+  certo(valido.status < 300, 'e um evento da lista é aceito sem sessão (o visitante é anónimo)');
+  const semCsrfPublico = await visitante.pedir('/api/public/events', {
+    metodo: 'POST',
+    corpo: { type: 'view', token: tokenAtivo },
+    csrf: false,
+  });
+  igual(semCsrfPublico.status, 403, 'mas sem o token CSRF nem o visitante passa');
+
+  // ------------------------------------------------------------------------------------------------
+  secao('8. Uploads e email com os substitutos locais (regras 5 e 8; ADR-0030)');
+
+  // Um PNG tem de ser **verdadeiro**: os magic bytes têm de bater com o `contentType` declarado (regra 8)
+  // e o `sharp` tem de o conseguir descodificar. O «PNG de 1x1 em base64» que anda pela Internet não
+  // serve: a libvips recusa-o com «libpng read error», e a verificação falhava no processamento sem que
+  // nada estivesse mal no servidor. Daí construir-se aqui um, com os trechos e os CRC certos.
+  const PNG = pngSolido(4);
+
+  const pedido = await editor.pedir('/api/uploads/sign', {
+    metodo: 'POST',
+    corpo: { purpose: 'profile_photo', contentType: 'image/png', size: PNG.length },
+  });
+  igual(pedido.status, 201, 'o editor pede um upload de foto de perfil');
+  certo((pedido.dados?.uploadUrl ?? '').startsWith('/api/uploads/'), 'e o endereço de envio é na mesma origem, por baixo de /api');
+
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+  const pedidoSvg = await editor.pedir('/api/uploads/sign', {
+    metodo: 'POST',
+    corpo: { purpose: 'profile_photo', contentType: 'image/png', size: svg.length },
+  });
+  const recusa = await editor.enviarBytes(pedidoSvg.dados.uploadUrl, svg, 'image/png');
+  igual(recusa.status, 415, 'um SVG disfarçado de PNG é recusado pelos magic bytes, não pelo nome');
+
+  const envio = await editor.enviarBytes(pedido.dados.uploadUrl, PNG, 'image/png');
+  igual(envio.status, 204, 'os bytes do PNG são aceitos');
+  igual((await editor.enviarBytes(pedido.dados.uploadUrl, PNG, 'image/png')).status, 404, 'e o mesmo pedido não aceita um segundo envio');
+
+  const comFoto = await editor.pedir(`/api/profiles/${idPerfilA}`, { metodo: 'PATCH', corpo: { photoFileId: pedido.dados.fileId } });
+  igual(comFoto.status, 200, 'o perfil consome o upload');
+  const endereco = comFoto.dados?.photoUrl ?? '';
+  const enderecoValido = /^\/api\/public\/images\/profile_photo\/[0-9a-f-]{36}\.webp$/.test(endereco);
+  certo(enderecoValido, 'e fica com um caminho na mesma origem, com um nome gerado pelo sistema');
+  // Sem isto, um `endereco` vazio fazia o pedido seguinte ir buscar o index.html do frontend, e a
+  // verificação «a imagem serve-se» passava a dizer que 200 em text/html era uma imagem.
+  if (!enderecoValido) throw new Error(`o perfil não ficou com uma foto publicada (photoUrl: ${JSON.stringify(endereco)})`);
+
+  // Os **bytes**, não só o estado: a primeira versão desta rota devolvia um `Buffer` de um controlador,
+  // o Nest serializava-o como JSON e a resposta era 200 com `{"type":"Buffer","data":[...]}` lá dentro.
+  // Uma verificação que só olhasse para o 200 e para o content-type teria dito que estava tudo bem.
+  const imagem = await fetch(`${BASE}${endereco}`);
+  const bytesImagem = Buffer.from(await imagem.arrayBuffer());
+  igual(imagem.status, 200, 'a imagem serve-se sem sessão (a página pública é anónima)');
+  certo((imagem.headers.get('content-type') ?? '').startsWith('image/webp'), 'anunciada como WebP');
+  certo(
+    bytesImagem.subarray(0, 4).toString('ascii') === 'RIFF' && bytesImagem.subarray(8, 12).toString('ascii') === 'WEBP',
+    'e os bytes são mesmo um WebP: foi re-codificada, não é o PNG que foi enviado',
+  );
+  certo((imagem.headers.get('cache-control') ?? '').includes('immutable'), 'com cache imutável (o nome muda a cada imagem)');
+  certo((imagem.headers.get('x-content-type-options') ?? '').includes('nosniff'), 'e sem sniffing do tipo');
+
+  igual((await publico('/api/public/images/profile_photo/qualquer.webp')).status, 404, 'um nome que não é um UUID dá 404');
+  igual((await publico('/api/public/images/perfil/' + endereco.split('/').pop())).status, 404, 'um fim fora da lista fechada dá 404');
+  certo(
+    (await publico('/api/public/images/profile_photo/..%2f..%2f..%2fetc%2fpasswd')).status >= 400,
+    'e uma tentativa de sair da pasta não serve nada',
+  );
+
+  // Email: com EMAIL_TRANSPORT=ficheiro o envio escreve em `.docker/emails` em vez de sair para a
+  // Internet. Conta-se o que lá está antes e depois — é a prova de que o canal foi até ao fim.
+  const antesDoEmail = readdirSync('.docker/emails').length;
+  const enviado = await editor.pedir('/api/contact-shares', {
+    metodo: 'POST',
+    corpo: { profileId: idPerfilA, channel: 'email', recipient: { name: 'Cliente de Teste', email: `cliente.${SUFIXO}@exemplo.test` } },
+  });
+  certo(enviado.status < 300, 'o envio por email é aceito (sem nenhuma chave do Resend)');
+  const novosFicheiros = readdirSync('.docker/emails').length - antesDoEmail;
+  certo(novosFicheiros >= 2, 'e escreve o email e o anexo .vcf em .docker/emails');
+
+  const historico = await editor.pedir('/api/contact-shares');
+  const ultimo = (historico.dados?.items ?? [])[0];
+  certo(/^.•••@.•••\./.test(ultimo?.recipientMasked ?? ''), 'o histórico mostra o destinatário mascarado (regra 5)');
+  certo(!JSON.stringify(historico.dados).includes(`cliente.${SUFIXO}@exemplo.test`), 'e o endereço completo nunca volta ao cliente');
+} catch (erro) {
+  if (erro instanceof LimiteAtingido) {
+    await limpar();
+    console.log(`\n  \u001b[33mPARADO\u001b[0m ${erro.message}`);
+    process.exit(2);
+  }
+  falhas.push(`exceção: ${erro.message}`);
+  console.log(`\n  \u001b[31mEXCEÇÃO\u001b[0m ${erro.message}`);
+} finally {
+  await limpar();
+  console.log(`\n  (${criadas.length} conta(s) de verificação apagada(s))`);
+}
+
+console.log(
+  falhas.length === 0
+    ? `\n\u001b[32m${passaram} verificações funcionais passaram.\u001b[0m`
+    : `\n\u001b[31m${falhas.length} falharam\u001b[0m (${passaram} passaram): ${falhas.join('; ')}`,
+);
+process.exit(falhas.length === 0 ? 0 : 1);

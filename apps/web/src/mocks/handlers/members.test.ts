@@ -88,6 +88,85 @@ describe('PATCH /api/members/:id', () => {
   });
 });
 
+describe('POST /api/members/:id/mfa-reset', () => {
+  it('o company_admin repõe o MFA de um membro: apaga o fator, termina as sessões e audita', async () => {
+    signIn('u_ana');
+    const db = getDb();
+    db.users.find((user) => user.id === 'u_edu')!.totpSecret = 'KRSXG5CTMVRXEZLU'; // gitleaks:allow
+    db.sessions.push({ id: 's_edu', userId: 'u_edu', device: 'Chrome em Android', createdAt: '', lastSeenAt: '' });
+
+    expect((await api('POST', '/api/members/u_edu/mfa-reset')).status).toBe(204);
+    expect(getDb().users.find((user) => user.id === 'u_edu')).toMatchObject({
+      totpSecret: null,
+      pendingTotpSecret: null,
+    });
+    expect(getDb().sessions.some((session) => session.userId === 'u_edu')).toBe(false);
+    expect(getDb().audit[0]).toMatchObject({ action: 'member.mfa_reset', target: 'edu.editor@acme.test' });
+    // A sessão de quem repôs continua.
+    expect((await api('GET', '/api/members')).status).toBe(200);
+  });
+
+  it('sem MFA ativo dá 409; o próprio dá 409; outra empresa dá 404', async () => {
+    signIn('u_ana');
+    const semMfa = await api('POST', '/api/members/u_carlos/mfa-reset');
+    expect(semMfa.status).toBe(409);
+    expect(await errorCode(semMfa)).toBe('mfa_not_enabled');
+
+    const proprio = await api('POST', '/api/members/u_ana/mfa-reset');
+    expect(proprio.status).toBe(409);
+    expect(await errorCode(proprio)).toBe('cannot_change_self');
+    expect(getDb().users.find((user) => user.id === 'u_ana')?.totpSecret).not.toBeNull();
+
+    expect((await api('POST', '/api/members/u_rita/mfa-reset')).status).toBe(404);
+  });
+
+  it('só quem tem members.resetMfa: editor, dono e platform_admin recebem 403', async () => {
+    expect((await api('POST', '/api/members/u_edu/mfa-reset')).status).toBe(401);
+    for (const userId of ['u_edu', 'u_paula', 'u_marta']) {
+      signIn(userId);
+      const response = await api('POST', '/api/members/u_edu/mfa-reset');
+      expect(response.status).toBe(403);
+      expect(await errorCode(response)).toBe('forbidden');
+    }
+  });
+});
+
+describe('POST /api/members/admin-mfa-reset', () => {
+  it('o platform_admin repõe por email, sem distinguir maiúsculas, e audita', async () => {
+    signIn('u_marta');
+    getDb().sessions.push({ id: 's_ana2', userId: 'u_ana', device: 'Safari em iPhone', createdAt: '', lastSeenAt: '' });
+
+    expect((await api('POST', '/api/members/admin-mfa-reset', { email: 'Ana.Admin@ACME.test' })).status).toBe(204);
+    expect(getDb().users.find((user) => user.id === 'u_ana')?.totpSecret).toBeNull();
+    expect(getDb().sessions.some((session) => session.userId === 'u_ana')).toBe(false);
+    expect(getDb().audit[0]).toMatchObject({ action: 'member.mfa_reset', target: 'ana.admin@acme.test' });
+  });
+
+  it('só administradores de empresa: outro papel ou email desconhecido dá 404, e sem MFA dá 409', async () => {
+    signIn('u_marta');
+    // Editor da ACME: não é administrador, por isso é como se não existisse.
+    expect((await api('POST', '/api/members/admin-mfa-reset', { email: 'edu.editor@acme.test' })).status).toBe(404);
+    expect((await api('POST', '/api/members/admin-mfa-reset', { email: 'ninguem@acme.test' })).status).toBe(404);
+    expect(getDb().users.find((user) => user.id === 'u_edu')?.totpSecret).toBeNull();
+
+    // Nelson é company_admin da Beta, mas ainda não configurou o MFA.
+    const semMfa = await api('POST', '/api/members/admin-mfa-reset', { email: 'novo.admin@beta.test' });
+    expect(semMfa.status).toBe(409);
+    expect(await errorCode(semMfa)).toBe('mfa_not_enabled');
+  });
+
+  it('email inválido dá 422 e os outros papéis 403', async () => {
+    signIn('u_marta');
+    expect((await api('POST', '/api/members/admin-mfa-reset', { email: 'nao-e-email' })).status).toBe(422);
+    for (const userId of ['u_ana', 'u_edu', 'u_paula']) {
+      signIn(userId);
+      const response = await api('POST', '/api/members/admin-mfa-reset', { email: 'ana.admin@acme.test' });
+      expect(response.status).toBe(403);
+      expect(await errorCode(response)).toBe('forbidden');
+    }
+  });
+});
+
 describe('DELETE /api/members/:id', () => {
   it('remove o membro, termina as suas sessões e liberta os perfis de que era dono', async () => {
     signIn('u_ana');

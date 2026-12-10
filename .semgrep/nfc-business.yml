@@ -66,6 +66,15 @@ rules:
         - apps/api/src/supabase/supabase-admin.service.ts
         - apps/api/src/config/env.ts
         - '*.integration.test.ts'
+        # O helper dos testes de integração (T-BE-16) cria contas em `auth.users`, o que exige a
+        # service_role. A exclusão é do ficheiro exato, não da pasta `src/test/`: qualquer outro
+        # ficheiro de teste que passe a usar a chave volta a disparar a regra.
+        #
+        # Não entra no código publicado, e isso é verificável: o `esbuild.mjs` empacota a partir de
+        # `src/main.ts` e `src/uploads/image-worker.ts`, e este ficheiro só é importado pelos dois
+        # `*.integration.test.ts`. Depois de `pnpm --filter @nfc-business/api build`, nem `testAccounts`
+        # nem `fakeStorage` aparecem em `dist/server.cjs`.
+        - apps/api/src/test/integration.ts
     pattern-regex: SUPABASE_SERVICE_ROLE_KEY
 
   - id: nfc-no-secrets-in-vite-env

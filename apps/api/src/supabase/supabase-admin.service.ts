@@ -12,6 +12,12 @@ export type InviteResult = { status: 'invited'; userId: string } | { status: 'al
 export class SupabaseAdminService {
   private readonly logger = new Logger('SupabaseAdmin');
   private readonly client: SupabaseClient | null;
+  /**
+   * Cliente do Storage. É o mesmo do Auth, exceto quando o Storage está noutro projeto
+   * (`SUPABASE_STORAGE_URL`, ADR-0031): o stack local usa o GoTrue do compose para o Auth e pode usar o
+   * Storage verdadeiro para as imagens. Em produção os dois são o mesmo objeto.
+   */
+  private readonly storageClient: SupabaseClient | null;
 
   constructor(@Inject(ENV) env: Env) {
     this.client =
@@ -20,15 +26,31 @@ export class SupabaseAdminService {
             auth: { persistSession: false, autoRefreshToken: false },
           })
         : null;
+    this.storageClient =
+      env.SUPABASE_STORAGE_URL && env.SUPABASE_STORAGE_SERVICE_ROLE_KEY
+        ? createClient(env.SUPABASE_STORAGE_URL, env.SUPABASE_STORAGE_SERVICE_ROLE_KEY, {
+            auth: { persistSession: false, autoRefreshToken: false },
+          })
+        : this.client;
   }
 
   get configured(): boolean {
     return this.client !== null;
   }
 
+  /** Para os uploads (regra 8): o Storage pode estar configurado mesmo com o Auth noutro sítio. */
+  get storageConfigured(): boolean {
+    return this.storageClient !== null;
+  }
+
   private admin(code = 'invites_unavailable'): SupabaseClient {
     if (!this.client) throw new ServiceUnavailableException({ error: { code } });
     return this.client;
+  }
+
+  private storage(): SupabaseClient {
+    if (!this.storageClient) throw new ServiceUnavailableException({ error: { code: 'uploads_unavailable' } });
+    return this.storageClient;
   }
 
   /**
@@ -63,7 +85,7 @@ export class SupabaseAdminService {
 
   /** Grava um objeto (sem substituir um existente: os nomes são gerados pelo sistema). */
   async putObject(bucket: string, path: string, bytes: Uint8Array, contentType: string): Promise<void> {
-    const { error } = await this.admin('uploads_unavailable').storage.from(bucket).upload(path, bytes, { contentType, upsert: false });
+    const { error } = await this.storage().storage.from(bucket).upload(path, bytes, { contentType, upsert: false });
     if (error) {
       this.logger.error(`Storage: falha a gravar em ${bucket}: ${error.message}`);
       throw new ServiceUnavailableException({ error: { code: 'uploads_unavailable' } });
@@ -72,8 +94,29 @@ export class SupabaseAdminService {
 
   /** Apaga objetos (por exemplo, o original da quarentena depois do processamento). Falhas só ficam no log. */
   async removeObjects(bucket: string, paths: string[]): Promise<void> {
-    const { error } = await this.admin('uploads_unavailable').storage.from(bucket).remove(paths);
+    const { error } = await this.storage().storage.from(bucket).remove(paths);
     if (error) this.logger.warn(`Storage: falha a apagar de ${bucket}: ${error.message}`);
+  }
+
+  // MFA (regra 1, ADR-0023): a reposição é sempre feita pelo servidor; a chave service_role não sai daqui.
+
+  /** Fatores MFA de um utilizador, para a reposição por um administrador. */
+  async listMfaFactors(userId: string): Promise<{ id: string; status: string }[]> {
+    const { data, error } = await this.admin('mfa_reset_unavailable').auth.admin.mfa.listFactors({ userId });
+    if (error || !data) {
+      this.logger.error(`Leitura dos fatores MFA falhou: ${error?.message ?? 'sem dados'}`);
+      throw new ServiceUnavailableException({ error: { code: 'mfa_reset_unavailable' } });
+    }
+    return data.factors.map((factor) => ({ id: factor.id, status: factor.status }));
+  }
+
+  /** Apaga um fator MFA. O Supabase termina todas as sessões ativas se o fator estava verificado. */
+  async deleteMfaFactor(userId: string, factorId: string): Promise<void> {
+    const { error } = await this.admin('mfa_reset_unavailable').auth.admin.mfa.deleteFactor({ userId, id: factorId });
+    if (error) {
+      this.logger.error(`Remoção do fator MFA falhou: ${error.message}`);
+      throw new ServiceUnavailableException({ error: { code: 'mfa_reset_unavailable' } });
+    }
   }
 
   /** Remove a conta (as sessões terminam; `app.users` é apagado em cascata). */

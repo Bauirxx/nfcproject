@@ -6,6 +6,8 @@ export const PERMISSIONS = [
   'dashboard.view',
   'companies.manage',
   'members.manage',
+  'members.resetMfa',
+  'companies.resetAdminMfa',
   'cards.view',
   'cards.manage',
   'profiles.view',
@@ -25,6 +27,7 @@ const MATRIX: Record<Role, readonly Permission[]> = {
   platform_admin: [
     'dashboard.view',
     'companies.manage',
+    'companies.resetAdminMfa',
     'analytics.view',
     'analytics.filterByCompany',
     'audit.view',
@@ -33,6 +36,7 @@ const MATRIX: Record<Role, readonly Permission[]> = {
   company_admin: [
     'dashboard.view',
     'members.manage',
+    'members.resetMfa',
     'cards.view',
     'cards.manage',
     'profiles.view',

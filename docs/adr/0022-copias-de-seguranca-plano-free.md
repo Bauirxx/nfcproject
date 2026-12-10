@@ -21,12 +21,12 @@ Ou seja, no plano Free, «deixar no Supabase» significa **não ter nenhuma cóp
 
 1. **Sem fornecedor novo por agora.**
    - A cópia é um `pg_dump` dos schemas `app` e `auth`, cifrado com gpg (AES-256, frase-passe do dono).
-   - É feita pelo dono com `scripts/backup/backup-db.ps1` e guardada fora do Supabase: no PC do dono e num disco externo.
+   - É feita pelo dono com `scripts/backup/backup-db.ps1` (Windows) ou `scripts/backup/backup-db.sh` (macOS e Linux, acrescentado a 2026-11-20) e guardada fora do Supabase: no PC do dono e num disco externo. As duas implementações produzem o mesmo formato (pg_dump custom cifrado com gpg AES-256), por isso uma cópia feita num sistema restaura-se no outro; não é uma decisão nova, é a mesma decisão noutro shell.
    - O dump passa direto para o gpg, por isso a cópia em claro nunca é escrita no disco.
    - TLS verificado contra a CA do Supabase.
    - A palavra-passe da base de dados é pedida e passa só pelo ambiente do processo.
 2. **Frequência:** pelo menos semanal e sempre antes de cada migração. Não é diária, porque é manual.
-3. **Restauro.** `scripts/backup/restore-db.ps1` restaura os dados num **projeto Supabase de teste**, com as migrações já aplicadas, e recusa a produção sem `-AllowProduction`. O teste é **mensal**, com o procedimento e a verificação de contagens em `docs/backup.md`.
+3. **Restauro.** `scripts/backup/restore-db.ps1` (ou `restore-db.sh`) restaura os dados num **projeto Supabase de teste**, com as migrações já aplicadas, e recusa a produção sem `-AllowProduction`/`--allow-production`. O teste é **mensal**, com o procedimento e a verificação de contagens em `docs/backup.md`.
 4. **Fora da cópia:** as imagens do Storage (re-carregáveis pela interface).
 5. **Exceção temporária à regra 11, com prazo.** Antes da fase 5 (publicação) e **antes de gravar os chips definitivos**, o dono escolhe:
    - um plano Supabase com cópias diárias (Pro) ou PITR;

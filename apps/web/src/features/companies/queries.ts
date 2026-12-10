@@ -6,6 +6,7 @@ import {
   type CompanyUpdateRequest,
 } from '@nfc-business/shared/schemas';
 import { endpoints } from '@/shared/api/endpoints';
+import { apiFetch } from '@/shared/api/client';
 import { apiParsed } from '@/shared/lib/parsed-api';
 
 export const companyKeys = {
@@ -25,6 +26,18 @@ export function useCompanyQuery(id: string) {
   return useQuery({
     queryKey: companyKeys.detail(id),
     queryFn: () => apiParsed(companySchema, endpoints.companies.one(id)),
+  });
+}
+
+/**
+ * Repõe o MFA de um administrador de empresa, por email (platform_admin, ADR-0023). O erro aparece no próprio
+ * formulário (`inlineError`), porque o email pode simplesmente não corresponder a nenhum administrador.
+ */
+export function useResetAdminMfa() {
+  return useMutation({
+    meta: { inlineError: true },
+    mutationFn: (email: string) =>
+      apiFetch(endpoints.members.adminMfaReset, { method: 'POST', body: { email } }),
   });
 }
 

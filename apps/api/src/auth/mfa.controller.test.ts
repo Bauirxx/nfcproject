@@ -26,7 +26,13 @@ const admin: SessionUser = {
 const identity: AuthIdentity = { id: 'u1', name: 'Arsénio', email: 'a@exemplo.test', role: 'platform_admin', companyId: null, mfaEnabled: true };
 const verified: SignInResult = { accessToken: 'novo.acesso', refreshToken: 'nova', identity };
 
-function setup(options: { supabase?: Partial<Record<keyof SupabaseAuthService, unknown>>; resolved?: ResolvedSession | null } = {}) {
+function setup(
+  options: {
+    supabase?: Partial<Record<keyof SupabaseAuthService, unknown>>;
+    resolved?: ResolvedSession | null;
+    toSession?: () => Promise<ResolvedSession | null>;
+  } = {},
+) {
   const supabase = {
     enrollTotp: vi.fn(async () => ({ secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', otpauthUrl: 'otpauth://totp/NFC?secret=X' })),
     verifyTotp: vi.fn(async () => verified),
@@ -38,7 +44,10 @@ function setup(options: { supabase?: Partial<Record<keyof SupabaseAuthService, u
   const sessions = {
     accessToken: (req: Request) => (String(req.headers.cookie ?? '').includes('nfc_access=') ? 'acesso' : null),
     resolve: vi.fn(async () => (options.resolved === undefined ? null : options.resolved)),
-    toSession: vi.fn(async () => ({ user: enabledUser, aal: 'aal2', mfaPending: false, mfaSetupRequired: false })),
+    toSession: vi.fn(
+      options.toSession ??
+        (async () => ({ user: enabledUser, aal: 'aal2', mfaPending: false, mfaSetupRequired: false })),
+    ),
   } as unknown as SessionService;
   const audit = { record: vi.fn(async () => undefined) } as unknown as AuditService;
   const controller = new MfaController(supabase, sessions, audit, env);
@@ -92,6 +101,14 @@ describe('MfaController', () => {
       UnauthorizedException,
     );
     expect(bad.audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'auth.login_failed' }));
+  });
+
+  it('verify sem espelho em app.users responde 401 unauthenticated (ADR-0027 fase B)', async () => {
+    const pending: ResolvedSession = { user: { ...admin, mfaEnabled: true }, aal: 'aal1', mfaPending: true, mfaSetupRequired: false };
+    const sem = setup({ resolved: pending, toSession: async () => null });
+    await expect(sem.controller.verify({ code: '123456' }, authed(undefined), res())).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
   });
 
   it(`limita a ${MFA_ATTEMPTS_PER_MINUTE} códigos por minuto por utilizador`, async () => {
