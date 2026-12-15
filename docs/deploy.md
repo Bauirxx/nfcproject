@@ -67,22 +67,36 @@ O envio de emails do Supabase tem um limite baixo de mensagens por hora. Para pr
 
 ## 7. Migrações pendentes e o espelho de `app.users` (ADR-0027, fase A)
 
-**Atalho:** `supabase/aplicar-pendentes.sql` junta, por ordem, as oito migrações que faltam aplicar
-(`0001` corrigida, `0005`, `0006`, `0007`, `0008`, `0009`, `0010` e `0011`). Abra o SQL Editor, cole o
+**Atalho:** `supabase/aplicar-pendentes.sql` junta, por ordem, as dez migrações que faltam aplicar
+(`0001` corrigida, `0005`, `0006`, `0007`, `0008`, `0009`, `0010`, `0011`, `0012` e `0013`). Abra o SQL Editor, cole o
 ficheiro inteiro e carregue em Run; depois siga do ponto 2. Todas são idempotentes — aplicar duas vezes não
 faz diferença. Testado a 2026-12-04 contra um cluster com o estado da produção (a `0001` antiga mais a
 `0002` a `0004`), e a 2026-12-15 contra o PostgreSQL do stack local.
 
-**A ordem entre a 0009, a 0010 e a 0011 importa.** As três reescrevem a lista fechada de ações do
-`audit_logs` inteira, por isso aplicar uma delas **depois** de uma posterior remove as ações da posterior
-(`company.kind_changed`, `company.services_changed`) e o registo dessas ações passa a ser recusado pela base
-de dados. Correr este ficheiro inteiro, por ordem, repõe tudo; é por isso que ele é o caminho recomendado.
+**A ordem entre a 0009, a 0010, a 0011, a 0012 e a 0013 importa.** As cinco reescrevem a lista fechada de
+ações do `audit_logs` inteira, por isso aplicar uma delas **depois** de uma posterior remove as ações da
+posterior (`company.kind_changed`, `company.services_changed`, as quatro de `inventory.*`, as duas de
+`card.unit_*` e as duas de `access.*`) e o registo dessas ações passa a ser recusado pela base de dados. Correr este ficheiro inteiro, por ordem, repõe tudo; é por isso que ele é o caminho recomendado.
 
 **A 0011 tem de estar aplicada antes do deploy do código da T-BE-25.** Com o código novo e sem a migração,
 `app.company_services` não existe, a sessão fica sem serviços contratados e — porque a permissão efetiva é
 papel ∩ serviços — o painel fica vazio para todos os clientes. Pela ordem certa (migração primeiro, deploy
 depois) não há momento nenhum em que isso aconteça: a migração sozinha não muda comportamento nenhum, porque
 contrata todos os serviços às organizações que já existem.
+
+**A 0012 e a 0013 têm de estar aplicadas antes do deploy do código das T-BE-26 e T-BE-27**, pelo mesmo
+motivo: sem as tabelas, os endpoints novos do inventário (`/api/card-lots`, `/api/card-units/*`,
+`/api/card-assignments`, o passaporte do cartão) e dos acessos delegados (`/api/access-grants`) respondem
+com erro. A 0012 não muda comportamento nenhum.
+
+**A 0013 muda comportamento, e é a única desta série que muda.** Depois de aplicada, uma sessão de
+`platform_admin` deixa de ler `app.profiles` e `app.contact_shares` de qualquer organização (ADR-0036). O
+efeito visível é um só e é o pretendido: no painel de estatísticas do operador, o nome do perfil de cada
+cartão passa a vir vazio; os cartões e os números continuam todos lá. Os dados de operação — cartões,
+estatísticas, auditoria, organizações e contratos — não mudam. **Para reverter**, basta devolver às políticas
+`profiles_rw` e `contact_shares_rw` a forma antiga (`current_setting('app.is_platform_admin', true) = 'true'
+or company_id = current_setting('app.company_id', true)`), que está escrita no ADR-0036; as tabelas e a
+função podem ficar onde estão.
 
 Uma a uma, se preferir:
 
