@@ -59,6 +59,7 @@ export function CompaniesPage() {
           <THead>
             <Tr>
               <Th>{companyTexts.columns.name}</Th>
+              <Th>{companyTexts.columns.kind}</Th>
               <Th>{companyTexts.columns.contact}</Th>
               <Th className="text-right">{companyTexts.columns.cards}</Th>
               <Th className="text-right">{companyTexts.columns.members}</Th>
@@ -71,6 +72,11 @@ export function CompaniesPage() {
             {companies.data.items.map((company) => (
               <Tr key={company.id}>
                 <Td className="font-medium">{company.name}</Td>
+                <Td>
+                  <Badge variant="neutral">
+                    {company.kind === 'individual' ? companyTexts.kind.individual : companyTexts.kind.company}
+                  </Badge>
+                </Td>
                 <Td className="text-muted-foreground">{company.contactEmail}</Td>
                 <Td className="text-right tabular-nums">{company.cardsCount}</Td>
                 <Td className="text-right tabular-nums">{company.membersCount}</Td>

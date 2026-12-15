@@ -1,5 +1,6 @@
 import {
   Body,
+  ConflictException,
   Controller,
   Get,
   Inject,
@@ -14,6 +15,7 @@ import {
   companyUpdateRequestSchema,
   type Company,
   type CompanyCreateRequest,
+  type CompanyKind,
   type CompanyList,
   type CompanyStatus,
   type CompanyUpdateRequest,
@@ -36,13 +38,14 @@ interface CompanyRow {
   contact_email: string;
   logo_url: string | null;
   brand: unknown;
+  kind: string;
   status: string;
   created_at: Date;
   cards_count: number;
   members_count: number;
 }
 
-const SELECT = `select c.id, c.name, c.contact_email, c.logo_url, c.brand, c.status, c.created_at,
+const SELECT = `select c.id, c.name, c.contact_email, c.logo_url, c.brand, c.kind, c.status, c.created_at,
   (select count(*)::int from app.cards k where k.company_id = c.id) as cards_count,
   (select count(*)::int from app.users u where u.company_id = c.id) as members_count
   from app.companies c`;
@@ -53,6 +56,8 @@ export function toCompany(row: CompanyRow): Company {
   // Se a base de dados tiver algo fora do enum, trata-se como `active` para não bloquear as listagens
   // (o schema valida; o fallback aqui é defesa em profundidade no sentido oposto).
   const status: CompanyStatus = row.status === 'inactive' ? 'inactive' : 'active';
+  // Mesmo critério para o `kind`: desconhecido lê-se como `company`, o valor por omissão da coluna.
+  const kind: CompanyKind = row.kind === 'individual' ? 'individual' : 'company';
   return {
     id: row.id,
     name: row.name,
@@ -62,6 +67,7 @@ export function toCompany(row: CompanyRow): Company {
       primaryColor: color(brand.primaryColor, DEFAULT_BRAND.primaryColor),
       accentColor: color(brand.accentColor, DEFAULT_BRAND.accentColor),
     },
+    kind,
     status,
     cardsCount: row.cards_count,
     membersCount: row.members_count,
@@ -96,8 +102,12 @@ export class CompaniesController {
   }
 
   /**
-   * Cria a empresa e convida o primeiro administrador (P-09: o registo é só por convite). Tudo na mesma
-   * transação: se o convite falhar, a empresa não fica criada (ADR-0017).
+   * Cria a organização e convida o primeiro administrador (P-09: o registo é só por convite). Tudo na mesma
+   * transação: se o convite falhar, a organização não fica criada (ADR-0017).
+   *
+   * Num particular (`kind: 'individual'`) o administrador é o próprio: sem `adminEmail`, o convite vai para
+   * o `contactEmail` (T-BE-24). O papel é `company_admin` nos dois casos — o particular administra a sua
+   * própria organização; o que o distingue é não poder convidar um segundo membro.
    */
   @Post()
   async create(
@@ -105,21 +115,27 @@ export class CompaniesController {
     @Req() req: AuthedRequest,
   ): Promise<Company> {
     const user = requirePermission(req, 'companies.manage');
+    const adminEmail = body.adminEmail ?? body.contactEmail;
     const company = await this.database.withContext(dbContextOf(user), async (db) => {
       const logoUrl = body.logoFileId ? await this.uploads.consume(db, user, body.logoFileId, 'company_logo') : null;
       const inserted = await db.query<{ id: string }>(
-        `insert into app.companies (name, contact_email, brand, logo_url) values ($1, $2, $3::jsonb, $4) returning id`,
-        [body.name, body.contactEmail, JSON.stringify(body.brand), logoUrl],
+        `insert into app.companies (name, contact_email, brand, logo_url, kind) values ($1, $2, $3::jsonb, $4, $5) returning id`,
+        [body.name, body.contactEmail, JSON.stringify(body.brand), logoUrl, body.kind],
       );
       const id = inserted.rows[0]!.id;
-      await this.members.invite(db, body.adminEmail, 'company_admin', id);
+      await this.members.invite(db, adminEmail, 'company_admin', id);
       return this.findOr404(db, id);
     });
-    await this.audit.record({ action: 'company.created', actor: { ...auditActorOf(user), companyId: company.id }, target: company.name });
+    await this.audit.record({
+      action: 'company.created',
+      actor: { ...auditActorOf(user), companyId: company.id },
+      target: company.name,
+      metadata: { kind: company.kind },
+    });
     await this.audit.record({
       action: 'member.invited',
       actor: { ...auditActorOf(user), companyId: company.id },
-      target: body.adminEmail,
+      target: adminEmail,
     });
     return company;
   }
@@ -131,8 +147,13 @@ export class CompaniesController {
     @Req() req: AuthedRequest,
   ): Promise<Company> {
     const user = requirePermission(req, 'companies.manage');
-    const { company, statusBefore } = await this.database.withContext(dbContextOf(user), async (db) => {
+    const { company, before } = await this.database.withContext(dbContextOf(user), async (db) => {
       const current = await this.findOr404(db, id);
+      // Passar a particular com mais de um membro criaria uma organização «de um» com vários membros, que
+      // o convite deixaria de conseguir corrigir. Recusa-se aqui, antes de escrever (T-BE-24).
+      if (body.kind === 'individual' && current.kind !== 'individual' && current.membersCount > 1) {
+        throw new ConflictException({ error: { code: 'individual_single_member' } });
+      }
       // `null` remove o logótipo; um fileId usa a imagem já processada; omitido mantém o atual.
       const logoUrl =
         body.logoFileId === undefined
@@ -146,7 +167,8 @@ export class CompaniesController {
                 contact_email = coalesce($3, contact_email),
                 brand = coalesce($4::jsonb, brand),
                 logo_url = $5,
-                status = coalesce($6, status)
+                status = coalesce($6, status),
+                kind = coalesce($7, kind)
           where id = $1`,
         [
           id,
@@ -155,24 +177,34 @@ export class CompaniesController {
           body.brand ? JSON.stringify(body.brand) : null,
           logoUrl,
           body.status ?? null,
+          body.kind ?? null,
         ],
       );
-      return { company: await this.findOr404(db, id), statusBefore: current.status };
+      return { company: await this.findOr404(db, id), before: { status: current.status, kind: current.kind } };
     });
-    // Mudança de estado tem auditoria própria, com os dois valores nos metadados (T-BE-21).
-    if (body.status !== undefined && body.status !== statusBefore) {
+    // Mudanças de estado (T-BE-21) e de tipo de organização (T-BE-24) têm auditoria própria, com os dois
+    // valores nos metadados. Se ambas mudarem, ficam as duas: um registo que juntasse as duas perderia qual.
+    const actor = { ...auditActorOf(user), companyId: company.id };
+    const statusChanged = company.status !== before.status;
+    const kindChanged = company.kind !== before.kind;
+    if (statusChanged) {
       await this.audit.record({
         action: 'company.status_changed',
-        actor: { ...auditActorOf(user), companyId: company.id },
+        actor,
         target: company.name,
-        metadata: { from: statusBefore, to: company.status },
+        metadata: { from: before.status, to: company.status },
       });
-    } else {
+    }
+    if (kindChanged) {
       await this.audit.record({
-        action: 'company.updated',
-        actor: { ...auditActorOf(user), companyId: company.id },
+        action: 'company.kind_changed',
+        actor,
         target: company.name,
+        metadata: { from: before.kind, to: company.kind },
       });
+    }
+    if (!statusChanged && !kindChanged) {
+      await this.audit.record({ action: 'company.updated', actor, target: company.name });
     }
     return company;
   }

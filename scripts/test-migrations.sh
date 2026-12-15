@@ -285,6 +285,53 @@ check 'sem a política, nem a própria empresa é lida (mutação de controlo)' 
 run "$MIGRATIONS/0009_company_status.sql" >/dev/null
 
 echo
+echo '12. Empresas e particulares (migração 0010; T-BE-24)'
+# 12.1 A coluna existe, com o default e a check certos.
+check 'app.companies.kind existe' \
+  "$(sql "select data_type from information_schema.columns where table_schema='app' and table_name='companies' and column_name='kind'")" \
+  'text'
+check 'app.companies.kind default = company' \
+  "$(sql "select column_default from information_schema.columns where table_schema='app' and table_name='companies' and column_name='kind'")" \
+  "'company'::text"
+check 'kind aceita company e individual' \
+  "$(sql "select count(*) from pg_constraint where conrelid = 'app.companies'::regclass and pg_get_constraintdef(oid) like '%kind = ANY%company%individual%'")" \
+  '1'
+# 12.2 NÃO DESTRUTIVA: uma linha criada antes da 0010 fica `company`, não fica nula nem muda de estado.
+psql "$URL" -v ON_ERROR_STOP=1 -q <<'SQL' >/dev/null
+delete from app.companies where id = 'co_t_ki01';
+insert into app.companies (id, name, contact_email) values ('co_t_ki01', 'Antiga', 'ki01@exemplo.test');
+SQL
+check 'organização criada sem indicar o tipo fica company' \
+  "$(sql "select kind || '/' || status from app.companies where id = 'co_t_ki01'")" \
+  'company/active'
+# 12.3 Um valor fora da lista é recusado pela base de dados, não só pelo Zod.
+check 'kind fora da lista é recusado' \
+  "$(psql "$URL" -tAq -c "update app.companies set kind = 'cooperativa' where id = 'co_t_ki01'" 2>&1 | grep -c 'violates check constraint')" \
+  '1'
+check 'e a linha ficou como estava' "$(sql "select kind from app.companies where id = 'co_t_ki01'")" 'company'
+check 'individual é aceite' \
+  "$(sql "update app.companies set kind = 'individual' where id = 'co_t_ki01' returning kind")" \
+  'individual'
+psql "$URL" -v ON_ERROR_STOP=1 -q -c "delete from app.companies where id = 'co_t_ki01'" >/dev/null
+# 12.4 A nova ação na lista fechada de `audit_logs` — e a armadilha da ordem, que esta verificação
+# apanhou. Cada migração reescreve a lista inteira, e a secção 11 acabou de reaplicar a 0009 sozinha: a
+# ação da 0010 desapareceu com ela. Reaplicar as migrações POR ORDEM repõe tudo (secção 3); reaplicar uma
+# antiga sozinha não — é o mesmo que a 0008 faz aos privilégios. Fica verificado nos dois sentidos.
+acao_na_lista() {
+  sql "select position('$1' in pg_get_constraintdef(oid))::int > 0 from pg_constraint
+       where conrelid = 'app.audit_logs'::regclass and conname = 'audit_logs_action_check'"
+}
+check 'reaplicar só a 0009 tira company.kind_changed da lista (armadilha da ordem)' "$(acao_na_lista company.kind_changed)" 'f'
+run "$MIGRATIONS/0010_organizacoes_e_particulares.sql" >/dev/null
+check 'reaplicar a 0010 repõe company.kind_changed' "$(acao_na_lista company.kind_changed)" 't'
+check 'e company.status_changed continua na lista' "$(acao_na_lista company.status_changed)" 't'
+check 'e member.mfa_reset, da 0005, também' "$(acao_na_lista member.mfa_reset)" 't'
+# 12.5 A vista pública não foi tocada: os cartões já em circulação respondem como antes.
+check 'public_cards continua a filtrar por cartão e empresa ativos' \
+  "$(sql "select pg_get_viewdef('app.public_cards', true) like '%c.status = ''active''%co.status = ''active''%'")" \
+  't'
+
+echo
 if [ "$FAIL" -eq 0 ]; then
   echo 'Todas as verificações passaram.'
 else

@@ -1,5 +1,11 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { companyNameSchema, emailSchema, hexColorSchema, type Company } from '@nfc-business/shared/schemas';
+import {
+  companyKindSchema,
+  companyNameSchema,
+  emailSchema,
+  hexColorSchema,
+  type Company,
+} from '@nfc-business/shared/schemas';
 import { toSafeImageUrl } from '@nfc-business/shared/links';
 import { ArrowLeft, ImageUp, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -12,6 +18,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/shared/components/ui
 import { ColorField } from '@/shared/components/ui/color-field';
 import { ErrorState } from '@/shared/components/ui/error-state';
 import { PageHeader } from '@/shared/components/ui/page-header';
+import { SelectField } from '@/shared/components/ui/select';
 import { Spinner } from '@/shared/components/ui/spinner';
 import { TextField } from '@/shared/components/ui/text-field';
 import { toast } from '@/shared/components/ui/toast-store';
@@ -27,14 +34,22 @@ import { useCompanyQuery, useCreateCompany, useUpdateCompany } from './queries';
 const DEFAULT_BRAND = { primaryColor: '#1e40af', accentColor: '#0f766e' };
 
 const commonShape = {
+  kind: companyKindSchema,
   name: companyNameSchema,
   contactEmail: emailSchema,
   primaryColor: hexColorSchema,
   accentColor: hexColorSchema,
 };
-const createSchema = z.object({ ...commonShape, adminEmail: emailSchema });
+// Num particular o administrador é o próprio: o campo não é pedido e o convite vai para o contacto (T-BE-24).
+const createSchema = z.object({ ...commonShape, adminEmail: z.string() }).superRefine((values, ctx) => {
+  if (values.kind === 'individual') return;
+  const parsed = emailSchema.safeParse(values.adminEmail);
+  if (!parsed.success) {
+    ctx.addIssue({ code: 'custom', message: parsed.error.issues[0]?.message ?? 'required', path: ['adminEmail'] });
+  }
+});
 const editSchema = z.object({ ...commonShape, adminEmail: z.string() });
-type CompanyFormValues = z.input<typeof createSchema>;
+type CompanyFormValues = z.input<typeof editSchema>;
 
 type LogoState = { status: 'keep' } | { status: 'remove' } | { status: 'replace'; blob: Blob; previewUrl: string };
 
@@ -114,6 +129,7 @@ function CompanyForm({ company }: { company?: Company }) {
   const form = useForm<CompanyFormValues>({
     resolver: zodResolver(isEdit ? editSchema : createSchema),
     defaultValues: {
+      kind: company?.kind ?? 'company',
       name: company?.name ?? '',
       contactEmail: company?.contactEmail ?? '',
       adminEmail: '',
@@ -125,6 +141,8 @@ function CompanyForm({ company }: { company?: Company }) {
   const control = form.control;
   const primaryColor = useWatch({ control, name: 'primaryColor' });
   const accentColor = useWatch({ control, name: 'accentColor' });
+  const kind = useWatch({ control, name: 'kind' });
+  const isIndividual = kind === 'individual';
 
   const safeCurrentLogo = toSafeImageUrl(company?.logoUrl ?? null);
   const logoPreview = logo.status === 'replace' ? logo.previewUrl : logo.status === 'remove' ? null : safeCurrentLogo;
@@ -161,7 +179,13 @@ function CompanyForm({ company }: { company?: Company }) {
 
       if (isEdit) {
         update.mutate(
-          { name: values.name, contactEmail: values.contactEmail, brand, ...(logoFileId === undefined ? {} : { logoFileId }) },
+          {
+            name: values.name,
+            contactEmail: values.contactEmail,
+            brand,
+            kind: values.kind,
+            ...(logoFileId === undefined ? {} : { logoFileId }),
+          },
           {
             onSuccess: () => {
               toast.success(companyTexts.edit.saved);
@@ -172,9 +196,11 @@ function CompanyForm({ company }: { company?: Company }) {
       } else {
         create.mutate(
           {
+            kind: values.kind,
             name: values.name,
             contactEmail: values.contactEmail,
-            adminEmail: values.adminEmail,
+            // Num particular o campo não é pedido: o backend convida o email de contacto (T-BE-24).
+            ...(values.kind === 'individual' ? {} : { adminEmail: values.adminEmail }),
             brand,
             ...(logoFileId ? { logoFileId } : {}),
           },
@@ -196,8 +222,18 @@ function CompanyForm({ company }: { company?: Company }) {
 
       <Card>
         <CardContent className="flex flex-col gap-4 pt-6">
+          <SelectField
+            label={companyTexts.fields.kind}
+            description={companyTexts.fields.kindHint}
+            required
+            {...form.register('kind')}
+            error={validationMessage(form.formState.errors.kind?.message)}
+          >
+            <option value="company">{companyTexts.fields.kindCompany}</option>
+            <option value="individual">{companyTexts.fields.kindIndividual}</option>
+          </SelectField>
           <TextField
-            label={companyTexts.fields.name}
+            label={isIndividual ? companyTexts.fields.nameIndividual : companyTexts.fields.name}
             required
             {...form.register('name')}
             error={validationMessage(form.formState.errors.name?.message)}
@@ -209,7 +245,8 @@ function CompanyForm({ company }: { company?: Company }) {
             {...form.register('contactEmail')}
             error={validationMessage(form.formState.errors.contactEmail?.message)}
           />
-          {!isEdit ? (
+          {/* Num particular não há segundo administrador a convidar: o campo desaparece (T-BE-24). */}
+          {!isEdit && !isIndividual ? (
             <TextField
               label={companyTexts.fields.adminEmail}
               description={companyTexts.fields.adminEmailHint}
@@ -218,6 +255,9 @@ function CompanyForm({ company }: { company?: Company }) {
               {...form.register('adminEmail')}
               error={validationMessage(form.formState.errors.adminEmail?.message)}
             />
+          ) : null}
+          {!isEdit && isIndividual ? (
+            <p className="text-xs text-muted-foreground">{companyTexts.fields.adminEmailIndividualHint}</p>
           ) : null}
         </CardContent>
       </Card>

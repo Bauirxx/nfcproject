@@ -63,6 +63,11 @@ export const memberHandlers: HttpHandler[] = [
     const actor = requirePermission(db, 'members.manage');
     const companyId = requireCompany(actor);
     const { email, role } = await readBody(request, memberInviteRequestSchema);
+    // Um particular é uma organização de um: o segundo convite é recusado (T-BE-24).
+    const company = db.companies.find((entry) => entry.id === companyId);
+    if (company?.kind === 'individual' && db.users.some((user) => user.companyId === companyId)) {
+      fail(409, 'individual_single_member');
+    }
     if (emailTaken(db, email)) fail(409, 'already_member');
     const member = inviteUser(db, email, role, companyId);
     recordAudit(db, actor, 'member.invited', email);

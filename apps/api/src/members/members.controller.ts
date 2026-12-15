@@ -70,9 +70,11 @@ export class MembersController {
   ): Promise<Member> {
     const user = requirePermission(req, 'members.manage');
     const companyId = requireCompany(user);
-    const member = await this.database.withContext(dbContextOf(user), (db) =>
-      this.members.invite(db, body.email, body.role, companyId),
-    );
+    const member = await this.database.withContext(dbContextOf(user), async (db) => {
+      // Um particular é uma organização de um: o segundo convite é recusado (T-BE-24).
+      await this.members.assertCanInvite(db, companyId);
+      return this.members.invite(db, body.email, body.role, companyId);
+    });
     await this.audit.record({ action: 'member.invited', actor: auditActorOf(user), target: member.email });
     return member;
   }

@@ -102,6 +102,28 @@ describe('schemas de empresas e cartões', () => {
     );
   });
 
+  // T-BE-24: empresas e particulares na mesma tabela e no mesmo pedido.
+  it('o tipo de organização é `company` por omissão: um cliente antigo continua a criar empresas', () => {
+    const parsed = companyCreateRequestSchema.parse({
+      name: 'Acme, Lda.',
+      contactEmail: 'geral@acme.test',
+      adminEmail: 'ana.admin@acme.test',
+      brand: { primaryColor: '#1e40af', accentColor: '#0f766e' },
+    });
+    expect(parsed.kind).toBe('company');
+  });
+
+  it('num particular o email do administrador é dispensável; numa empresa não', () => {
+    const base = {
+      name: 'Joana Macuácua',
+      contactEmail: 'joana@exemplo.test',
+      brand: { primaryColor: '#1e40af', accentColor: '#0f766e' },
+    };
+    expect(companyCreateRequestSchema.safeParse({ ...base, kind: 'individual' }).success).toBe(true);
+    expect(issueCodes(companyCreateRequestSchema, { ...base, kind: 'company' })).toContain('required');
+    expect(companyCreateRequestSchema.safeParse({ ...base, kind: 'cooperativa' }).success).toBe(false);
+  });
+
   it('a lista de cartões só aceita estados conhecidos', () => {
     expect(cardListQuerySchema.parse({ status: 'active', search: ' ana ' })).toEqual({
       page: 1,

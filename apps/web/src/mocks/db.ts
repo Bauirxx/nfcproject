@@ -40,6 +40,8 @@ export interface DbCompany {
   contactEmail: string;
   logoUrl: string | null;
   brand: CompanyBrand;
+  /** Empresa ou cliente particular (T-BE-24). Um particular é uma organização de um só membro. */
+  kind: 'company' | 'individual';
   status: 'active' | 'inactive';
   createdAt: string;
 }

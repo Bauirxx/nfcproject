@@ -47,6 +47,8 @@ interface SetupOptions {
   rows?: MemberRow[];
   failInsert?: boolean;
   factors?: { id: string; status: string }[];
+  /** Organização lida pelo `assertCanInvite` (T-BE-24). `null` simula a linha que não aparece. */
+  organization?: { kind: string; members: number } | null;
 }
 
 function setup(options: SetupOptions = {}) {
@@ -57,9 +59,12 @@ function setup(options: SetupOptions = {}) {
     listMfaFactors: vi.fn(async () => options.factors ?? [{ id: 'f-1', status: 'verified' }]),
     deleteMfaFactor: vi.fn(async () => undefined),
   } as unknown as SupabaseAdminService;
+  const organization = options.organization === undefined ? { kind: 'company', members: 3 } : options.organization;
   const query = vi.fn(async (text: string, _params?: unknown[]) => {
     if (options.failInsert && text.startsWith('insert')) throw new Error('falha');
     if (text.startsWith('insert') || text.startsWith('update')) return { rows: [row({ role: 'company_admin' })] };
+    // O `assertCanInvite` lê o tipo da organização e o número de membros (T-BE-24).
+    if (text.includes('from app.companies')) return { rows: organization === null ? [] : [organization] };
     return { rows: options.rows ?? [] };
   });
   const db = { query } as unknown as Queryable;
@@ -75,8 +80,35 @@ describe('MembersController', () => {
     const member = await controller.invite({ email: 'Novo@ACME.test', role: 'company_editor' }, req());
     expect(memberSchema.safeParse(member).success).toBe(true);
     expect(adminService.invite).toHaveBeenCalledWith('novo@acme.test', 'company_editor', 'co_a', 'https://app.exemplo.com/convite');
-    expect(query.mock.calls[0]?.[0]).toContain('insert into app.users');
+    // A primeira consulta é a verificação da organização (T-BE-24); o espelho vem a seguir.
+    expect(query.mock.calls[0]?.[0]).toContain('from app.companies');
+    expect(query.mock.calls[1]?.[0]).toContain('insert into app.users');
     expect(audit.record).toHaveBeenCalledWith(expect.objectContaining({ action: 'member.invited' }));
+  });
+
+  // T-BE-24: um particular é uma organização de um. A regra é do servidor, não do formulário.
+  it('organização individual com um membro: o segundo convite é recusado com 409', async () => {
+    const { controller, adminService, audit } = setup({ organization: { kind: 'individual', members: 1 } });
+    await expect(controller.invite({ email: 'outro@acme.test', role: 'company_editor' }, req())).rejects.toMatchObject({
+      response: { error: { code: 'individual_single_member' } },
+    });
+    // Recusado antes de criar fosse o que fosse: nem conta no Auth, nem auditoria.
+    expect(adminService.invite).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it('organização individual ainda sem membros: o primeiro convite passa', async () => {
+    const { controller, adminService } = setup({ organization: { kind: 'individual', members: 0 } });
+    await controller.invite({ email: 'joana@exemplo.test', role: 'company_admin' }, req());
+    expect(adminService.invite).toHaveBeenCalledWith('joana@exemplo.test', 'company_admin', 'co_a', expect.any(String));
+  });
+
+  it('organização que não aparece na leitura: 404, como qualquer recurso alheio', async () => {
+    const { controller, adminService } = setup({ organization: null });
+    await expect(controller.invite({ email: 'x@acme.test', role: 'company_editor' }, req())).rejects.toMatchObject({
+      response: { error: { code: 'not_found' } },
+    });
+    expect(adminService.invite).not.toHaveBeenCalled();
   });
 
   it('email já registado: 409 already_member', async () => {

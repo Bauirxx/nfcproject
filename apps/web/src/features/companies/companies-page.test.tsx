@@ -11,6 +11,13 @@ describe('CompaniesPage', () => {
     expect(screen.getByText('Beta Logística')).toBeInTheDocument();
   });
 
+  it('mostra o tipo de cada cliente (T-BE-24)', async () => {
+    renderApp({ route: '/painel/empresas', as: 'u_marta' });
+    const row = (await screen.findByText('Acme Moçambique')).closest('tr')!;
+    expect(row).toHaveTextContent('Empresa');
+    expect(row).not.toHaveTextContent('Particular');
+  });
+
   it('nega o acesso a quem não é platform_admin', async () => {
     renderApp({ route: '/painel/empresas', as: 'u_ana' });
     // O guard de permissão mostra a página 403 «Sem permissão».
@@ -111,6 +118,41 @@ describe('CompanyFormPage', () => {
     await user.click(screen.getByRole('button', { name: 'Criar empresa' }));
 
     expect(await screen.findByText(/Já existe um membro ou convite com este email\./)).toBeInTheDocument();
+  });
+
+  // T-BE-24: um particular é uma organização de um, e o administrador é o próprio.
+  it('cria um cliente particular sem pedir um segundo administrador', async () => {
+    const user = userEvent.setup();
+    renderApp({ route: '/painel/empresas/nova', as: 'u_marta' });
+
+    await user.selectOptions(await screen.findByLabelText('Tipo de cliente'), 'individual');
+    // O campo do administrador desaparece e é substituído pela explicação.
+    expect(screen.queryByLabelText('Email do administrador')).toBeNull();
+    expect(screen.getByText(/o convite vai para o email de contacto/i)).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Nome do cliente'), 'Joana Macuácua');
+    await user.type(screen.getByLabelText('Email de contacto'), 'joana@exemplo.test');
+    await user.click(screen.getByRole('button', { name: 'Criar empresa' }));
+
+    expect(await screen.findByText('Joana Macuácua')).toBeInTheDocument();
+    const created = getDb().companies.find((company) => company.name === 'Joana Macuácua')!;
+    expect(created.kind).toBe('individual');
+    // Exatamente um membro, e é o email de contacto que foi convidado.
+    const members = getDb().users.filter((candidate) => candidate.companyId === created.id);
+    expect(members).toHaveLength(1);
+    expect(members[0]).toMatchObject({ email: 'joana@exemplo.test', role: 'company_admin', status: 'invited' });
+  });
+
+  it('não deixa passar a particular uma empresa com vários membros', async () => {
+    const user = userEvent.setup();
+    renderApp({ route: '/painel/empresas/co_acme', as: 'u_marta' });
+
+    await screen.findByLabelText('Nome da empresa');
+    await user.selectOptions(screen.getByLabelText('Tipo de cliente'), 'individual');
+    await user.click(screen.getByRole('button', { name: 'Guardar alterações' }));
+
+    expect(await screen.findByText(/Um cliente particular tem um único membro/)).toBeInTheDocument();
+    expect(getDb().companies.find((company) => company.id === 'co_acme')?.kind).toBe('company');
   });
 
   it('carrega e edita uma empresa existente', async () => {

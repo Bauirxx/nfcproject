@@ -1,6 +1,7 @@
 -- NFC Business: migrações pendentes, por ordem, num único colar.
--- Atualizado em 2026-12-09 para incluir a fase B do ADR-0027 (migração 0007), a 0008 (privilégios
--- mínimos do app_backend) e a 0009 (desativar empresas, T-BE-21). Procedimento em docs/deploy.md.
+-- Atualizado em 2026-12-14 para incluir a fase B do ADR-0027 (migração 0007), a 0008 (privilégios
+-- mínimos do app_backend), a 0009 (desativar empresas, T-BE-21) e a 0010 (empresas e clientes
+-- particulares, T-BE-24). Procedimento em docs/deploy.md.
 --
 -- COMO APLICAR
 --   1. Supabase > SQL Editor > New query.
@@ -8,7 +9,7 @@
 --   3. LER O RELATÓRIO no fim da 0006. Cada linha é uma conta que precisa de uma decisão sua
 --      (docs/deploy.md, secção 7, ponto 2). Vazio é o ideal.
 --
--- Pode correr-se mais do que uma vez: as cinco migrações são idempotentes, e isso é verificado por
+-- Pode correr-se mais do que uma vez: as sete migrações são idempotentes, e isso é verificado por
 -- `scripts/test-migrations.sh` a cada push (job «Base de dados» do CI).
 --
 -- O QUE CADA UMA FAZ
@@ -30,6 +31,14 @@
 --         filtra `public_cards` por empresas ativas, cria a política `companies_self_read` (necessária
 --         para o `SessionService` ler o estado da empresa na resolução da sessão) e acrescenta
 --         `company.status_changed` à lista fechada do `audit_logs`. T-BE-21.
+--   0010  Adiciona `kind` em `app.companies` (`company` por omissão, `individual` para clientes
+--         particulares) e acrescenta `company.kind_changed` à lista fechada do `audit_logs`. NÃO É
+--         DESTRUTIVA: as organizações já criadas ficam `company`, que é o que são, e nenhuma política,
+--         vista ou token é tocado. T-BE-24, ADR-0033.
+--
+-- A ORDEM ENTRE A 0009 E A 0010 IMPORTA: cada uma reescreve a lista fechada de ações do `audit_logs`
+-- inteira. Aplicar a 0009 depois da 0010 tira a ação `company.kind_changed` e o registo da mudança de
+-- tipo passa a ser recusado pela base de dados. Correr este ficheiro inteiro, por ordem, repõe tudo.
 --
 -- ORDEM IMPORTANTE: aplique este SQL ANTES de o pull request da fase B entrar em `main`. O backend
 -- da fase B precisa da política `users_self_read` para ler a linha do próprio utilizador na resolução
@@ -436,6 +445,54 @@ alter table app.audit_logs drop constraint if exists audit_logs_action_check;
 alter table app.audit_logs add constraint audit_logs_action_check check (action in (
   'auth.login', 'auth.login_failed', 'auth.logout', 'auth.mfa_enabled', 'auth.password_changed',
   'auth.sessions_revoked', 'company.created', 'company.updated', 'company.status_changed',
+  'member.invited', 'member.role_changed', 'member.removed', 'member.mfa_reset',
+  'card.created', 'card.updated', 'card.activated', 'card.deactivated', 'card.lost', 'card.blocked',
+  'profile.created', 'profile.updated', 'contact.sent'
+));
+
+
+-- ============================================================================
+-- 0010_organizacoes_e_particulares.sql
+-- ============================================================================
+
+-- NFC Business: migração 0010 (empresas e particulares no mesmo modelo, T-BE-24).
+-- Aplicar no Supabase: SQL Editor -> colar -> Run (depois da 0009). Pode correr-se mais do que uma vez.
+--
+-- PORQUÊ:
+--
+-- A serigrafia vende cartões a empresas **e a particulares**. Até aqui só havia empresas: um cliente
+-- particular não cabia no modelo sem se fingir de empresa de um só membro, sem o sistema saber que o era.
+--
+-- A alternativa era uma tabela separada para particulares. Foi rejeitada: `company_id` é a única fronteira
+-- de isolamento de toda a aplicação (regra 2 e políticas RLS da 0001). Uma segunda tabela de titulares
+-- obrigaria a um segundo caminho de autorização em cada endpoint, e é exatamente aí que nascem as fugas
+-- entre inquilinos. Um particular passa a ser **uma organização de um**: a mesma linha em `app.companies`,
+-- as mesmas políticas, os mesmos testes de isolamento, com uma coluna que diz o que a organização é.
+--
+-- Semântica do `kind`:
+--   * `company`    — pessoa coletiva (valor por omissão: é o que todas as organizações existentes são);
+--   * `individual` — cliente particular. Tem **exatamente um membro**, o próprio. O backend recusa o
+--                    convite de um segundo membro com 409 `individual_single_member`.
+--
+-- NÃO DESTRUTIVA: nenhuma linha muda de comportamento. `kind` é `company` por omissão, que é o que as
+-- organizações já criadas são, e nenhuma política RLS nem a vista pública são tocadas. Os cartões já
+-- vendidos e em circulação não são afetados: esta migração não toca em `app.cards` nem nos tokens.
+
+-- 1. Coluna `kind`. `if not exists` cobre reaplicações.
+alter table app.companies
+  add column if not exists kind text not null default 'company'
+    check (kind in ('company', 'individual'));
+
+-- Index parcial: os particulares são a minoria esperada e é por eles que se filtra na administração.
+create index if not exists companies_kind_idx on app.companies(kind) where kind = 'individual';
+
+-- 2. Nova ação na lista fechada do `audit_logs` (regra 11). Mudar o que uma organização é não se confunde
+-- com uma edição qualquer de nome ou de cor: fica com ação própria e os dois valores nos metadados.
+alter table app.audit_logs drop constraint if exists audit_logs_action_check;
+alter table app.audit_logs add constraint audit_logs_action_check check (action in (
+  'auth.login', 'auth.login_failed', 'auth.logout', 'auth.mfa_enabled', 'auth.password_changed',
+  'auth.sessions_revoked', 'company.created', 'company.updated', 'company.status_changed',
+  'company.kind_changed',
   'member.invited', 'member.role_changed', 'member.removed', 'member.mfa_reset',
   'card.created', 'card.updated', 'card.activated', 'card.deactivated', 'card.lost', 'card.blocked',
   'profile.created', 'profile.updated', 'contact.sent'

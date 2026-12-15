@@ -112,7 +112,7 @@ esac
 # password de `.docker/env` — é a ligação que o backend usa, não a do superutilizador.
 # ----------------------------------------------------------------------------------------------------
 echo
-echo '8. Privilégios do app_backend na base de dados (regras 3 e 11)'
+echo '10. Privilégios do app_backend na base de dados (regras 3 e 11)'
 
 SENHA="$(grep '^APP_BACKEND_PASSWORD=' "$FICHEIRO_ENV" | cut -d= -f2-)"
 
@@ -177,11 +177,16 @@ verificar 'sem contexto de empresa, a RLS não devolve perfis' '0' \
 verificar 'o login ficou registado em audit_logs' 'sim' \
   "$(como_postgres "select count(*) > 0 from app.audit_logs where action = 'auth.login'" | tail -1 | tr -d '[:space:]' | sed 's/^t$/sim/;s/^f$/nao/')"
 
+# T-BE-24: a mudança de tipo de cliente guarda os dois valores. O contrato da auditoria não devolve o
+# `metadata` ao cliente, por isso é aqui que se vê — na linha que ficou escrita.
+verificar 'a mudança de tipo de cliente guardou o valor anterior e o novo' 'individual>company' \
+  "$(como_postgres "select (metadata->>'from') || '>' || (metadata->>'to') from app.audit_logs where action = 'company.kind_changed' order by created_at desc limit 1" | tail -1 | tr -d '[:space:]')"
+
 verificar 'nenhuma password nem token nos audit_logs' 'nao' \
   "$(como_postgres "select count(*) > 0 from app.audit_logs where (to_jsonb(app.audit_logs.*)::text ~* '(password|secret|bearer |eyJ)')" | tail -1 | tr -d '[:space:]' | sed 's/^t$/sim/;s/^f$/nao/')"
 
 echo
-echo '9. Limpeza'
+echo '11. Limpeza'
 verificar 'as empresas da verificação foram apagadas' '0' \
   "$(limpar_empresas >/dev/null; como_postgres "select count(*) from app.companies where name like 'Verificacao %'" | tail -1 | tr -d '[:space:]')"
 # Se o gatilho ficasse desligado, a garantia de append-only ficava silenciosamente desfeita.

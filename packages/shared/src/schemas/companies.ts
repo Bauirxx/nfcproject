@@ -25,12 +25,21 @@ export const companyNameSchema = z
 export const companyStatusSchema = z.enum(['active', 'inactive']);
 export type CompanyStatus = z.infer<typeof companyStatusSchema>;
 
+/**
+ * O que a organização é (T-BE-24). Um particular é **uma organização de um**: a mesma tabela, as mesmas
+ * políticas RLS e os mesmos testes de isolamento de uma empresa, com exatamente um membro — o próprio.
+ * `company` é o valor por omissão, que é o que todas as organizações criadas até aqui são.
+ */
+export const companyKindSchema = z.enum(['company', 'individual']);
+export type CompanyKind = z.infer<typeof companyKindSchema>;
+
 export const companySchema = z.object({
   id: idSchema,
   name: z.string(),
   contactEmail: z.string(),
   logoUrl: z.string().nullable(),
   brand: companyBrandSchema,
+  kind: companyKindSchema,
   status: companyStatusSchema,
   cardsCount: z.number().int().min(0),
   membersCount: z.number().int().min(0),
@@ -41,14 +50,26 @@ export type Company = z.infer<typeof companySchema>;
 export const companyListSchema = z.object({ items: z.array(companySchema) });
 export type CompanyList = z.infer<typeof companyListSchema>;
 
-export const companyCreateRequestSchema = z.object({
-  name: companyNameSchema,
-  contactEmail: emailSchema,
-  /** Primeiro administrador da empresa: recebe um convite (o registo é só por convite). */
-  adminEmail: emailSchema,
-  brand: companyBrandSchema,
-  logoFileId: idSchema.nullable().optional(),
-});
+export const companyCreateRequestSchema = z
+  .object({
+    /** Omitido vale `company`: um cliente antigo que não conheça o campo continua a criar empresas. */
+    kind: companyKindSchema.default('company'),
+    name: companyNameSchema,
+    contactEmail: emailSchema,
+    /**
+     * Primeiro administrador da organização: recebe um convite (o registo é só por convite). Obrigatório
+     * numa empresa, porque quem a gere raramente é a caixa de correio geral; num particular pode ser
+     * omitido e o convite vai para o `contactEmail` — o particular é o administrador de si próprio.
+     */
+    adminEmail: emailSchema.optional(),
+    brand: companyBrandSchema,
+    logoFileId: idSchema.nullable().optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.kind === 'company' && value.adminEmail === undefined) {
+      ctx.addIssue({ code: 'custom', message: 'required', path: ['adminEmail'] });
+    }
+  });
 export type CompanyCreateRequest = z.infer<typeof companyCreateRequestSchema>;
 
 export const companyUpdateRequestSchema = z.object({
@@ -59,6 +80,11 @@ export const companyUpdateRequestSchema = z.object({
   logoFileId: idSchema.nullable().optional(),
   /** Alterna o estado (T-BE-21). Só o platform_admin pode mudar. */
   status: companyStatusSchema.optional(),
+  /**
+   * Muda o que a organização é (T-BE-24): um particular que constitui empresa, ou o contrário. Passar a
+   * `individual` só é aceite enquanto a organização tiver no máximo um membro — o backend verifica.
+   */
+  kind: companyKindSchema.optional(),
 });
 export type CompanyUpdateRequest = z.infer<typeof companyUpdateRequestSchema>;
 

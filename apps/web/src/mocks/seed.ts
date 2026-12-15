@@ -13,7 +13,7 @@ import { MOCK_TOKENS, MOCK_USERS } from './credentials';
 import type { DbAuditEntry, DbCard, DbCardHistoryEntry, DbProfile, DbShare, DbUser, MockDb } from './db';
 
 /** Muda sempre que a forma dos dados muda: os dados guardados com outra versão são substituídos. */
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -368,6 +368,7 @@ export function createSeed(now: number): MockDb {
         contactEmail: 'geral@acme.test',
         logoUrl: null,
         brand: { primaryColor: '#1e40af', accentColor: '#0f766e' },
+        kind: 'company',
         status: 'active',
         createdAt: ago(380),
       },
@@ -377,6 +378,7 @@ export function createSeed(now: number): MockDb {
         contactEmail: 'contacto@beta.test',
         logoUrl: null,
         brand: { primaryColor: '#9a3412', accentColor: '#1d4ed8' },
+        kind: 'company',
         status: 'active',
         createdAt: ago(25),
       },

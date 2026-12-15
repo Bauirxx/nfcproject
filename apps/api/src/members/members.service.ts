@@ -42,6 +42,26 @@ export class MembersService {
   }
 
   /**
+   * Numa organização `individual` há exatamente um membro: o próprio particular (T-BE-24). Verifica-se no
+   * servidor, dentro da transação do convite, e não no frontend — o `kind` e a contagem vêm da base de dados.
+   *
+   * A organização é lida pela RLS: a `companies_read` deixa o administrador ler a sua própria empresa. Se a
+   * linha não aparecer (apagada, ou fora do contexto), é 404, o mesmo que qualquer outro recurso alheio.
+   */
+  async assertCanInvite(db: Queryable, companyId: string): Promise<void> {
+    const result = await db.query<{ kind: string; members: number }>(
+      `select c.kind, (select count(*)::int from app.users u where u.company_id = c.id) as members
+         from app.companies c where c.id = $1`,
+      [companyId],
+    );
+    const row = result.rows[0];
+    if (!row) throw new NotFoundException({ error: { code: 'not_found' } });
+    if (row.kind === 'individual' && row.members >= 1) {
+      throw new ConflictException({ error: { code: 'individual_single_member' } });
+    }
+  }
+
+  /**
    * Convida e espelha em `app.users` (estado `invited`) dentro da transação do chamador. Se a escrita na base de
    * dados falhar depois do convite, a conta criada é removida para não ficar órfã.
    */

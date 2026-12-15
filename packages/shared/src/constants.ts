@@ -118,6 +118,7 @@ export const AUDIT_ACTIONS = [
   'company.created',
   'company.updated',
   'company.status_changed',
+  'company.kind_changed',
   'member.invited',
   'member.role_changed',
   'member.removed',

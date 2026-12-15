@@ -82,6 +82,7 @@ describe('toCompany', () => {
       contact_email: 'geral@acme.test',
       logo_url: null,
       brand: { primaryColor: '#123456', accentColor: 'vermelho' },
+      kind: 'company',
       status: 'active',
       created_at: new Date('2026-01-01T00:00:00Z'),
       cards_count: 2,
@@ -103,6 +104,7 @@ describe('toCompany', () => {
       contact_email: 'geral@acme.test',
       logo_url: null,
       brand: {},
+      kind: 'company',
       status: 'qualquer',
       created_at: new Date('2026-01-01T00:00:00Z'),
       cards_count: 0,
@@ -118,11 +120,45 @@ describe('toCompany', () => {
       contact_email: 'geral@acme.test',
       logo_url: null,
       brand: {},
+      kind: 'company',
       status: 'inactive',
       created_at: new Date('2026-01-01T00:00:00Z'),
       cards_count: 0,
       members_count: 0,
     });
     expect(company.status).toBe('inactive');
+  });
+
+  // T-BE-24: o `kind` distingue uma empresa de um cliente particular.
+  it('kind individual propaga-se', () => {
+    const company = toCompany({
+      id: 'co_p',
+      name: 'Joana Macuácua',
+      contact_email: 'joana@exemplo.test',
+      logo_url: null,
+      brand: {},
+      kind: 'individual',
+      status: 'active',
+      created_at: new Date('2026-01-01T00:00:00Z'),
+      cards_count: 1,
+      members_count: 1,
+    });
+    expect(company.kind).toBe('individual');
+  });
+
+  it('um kind fora do enum cai no fallback company (defesa em profundidade)', () => {
+    const company = toCompany({
+      id: 'co_a',
+      name: 'ACME',
+      contact_email: 'geral@acme.test',
+      logo_url: null,
+      brand: {},
+      kind: 'cooperativa',
+      status: 'active',
+      created_at: new Date('2026-01-01T00:00:00Z'),
+      cards_count: 0,
+      members_count: 0,
+    });
+    expect(company.kind).toBe('company');
   });
 });

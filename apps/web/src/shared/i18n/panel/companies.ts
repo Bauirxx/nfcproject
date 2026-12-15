@@ -1,15 +1,23 @@
 export const companyTexts = {
+  // O título e a rota continuam a ser «Empresas»: renomear a secção para «Clientes» mexe na navegação,
+  // no URL `/painel/empresas` e na documentação, e é uma tarefa editorial à parte.
   title: 'Empresas',
-  description: 'Faça a gestão das empresas da plataforma.',
+  description: 'Faça a gestão das empresas e dos clientes particulares da plataforma.',
   open: 'Editar',
   columns: {
     name: 'Empresa',
+    kind: 'Tipo',
     contact: 'Email de contacto',
     cards: 'Cartões',
     members: 'Membros',
     created: 'Criada',
     status: 'Estado',
     actions: 'Ações',
+  },
+  /** Empresa ou cliente particular (T-BE-24). */
+  kind: {
+    company: 'Empresa',
+    individual: 'Particular',
   },
   status: {
     active: 'Ativa',
@@ -51,6 +59,9 @@ export const companyTexts = {
     submit: 'Criar empresa',
     created: 'Empresa criada. O administrador recebeu um convite.',
   },
+  kindChange: {
+    toIndividualBlocked: 'Esta empresa tem mais do que um membro: não pode passar a particular.',
+  },
   edit: {
     title: 'Editar empresa',
     submit: 'Guardar alterações',
@@ -58,10 +69,16 @@ export const companyTexts = {
     back: 'Voltar às empresas',
   },
   fields: {
+    kind: 'Tipo de cliente',
+    kindCompany: 'Empresa',
+    kindIndividual: 'Particular',
+    kindHint: 'Um particular é uma organização de um: tem um único membro, que é o próprio.',
     name: 'Nome da empresa',
+    nameIndividual: 'Nome do cliente',
     contactEmail: 'Email de contacto',
     adminEmail: 'Email do administrador',
     adminEmailHint: 'Recebe um convite para gerir a empresa. O registo é só por convite.',
+    adminEmailIndividualHint: 'Num particular o convite vai para o email de contacto: é a própria pessoa que gere a sua organização.',
     brand: 'Identidade visual',
     primaryColor: 'Cor principal',
     accentColor: 'Cor de destaque',

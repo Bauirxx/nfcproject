@@ -13,6 +13,7 @@ export function toCompany(db: MockDb, company: DbCompany): Company {
     contactEmail: company.contactEmail,
     logoUrl: company.logoUrl,
     brand: company.brand,
+    kind: company.kind,
     status: company.status,
     cardsCount: db.cards.filter((card) => card.companyId === company.id).length,
     membersCount: db.users.filter((user) => user.companyId === company.id).length,
@@ -37,7 +38,9 @@ export const companyHandlers: HttpHandler[] = [
   route('post', '/api/companies', async ({ db, request }) => {
     const actor = requirePermission(db, 'companies.manage');
     const body = await readBody(request, companyCreateRequestSchema);
-    if (emailTaken(db, body.adminEmail)) fail(409, 'already_member');
+    // Num particular o administrador é o próprio: sem `adminEmail`, o convite vai para o contacto (T-BE-24).
+    const adminEmail = body.adminEmail ?? body.contactEmail;
+    if (emailTaken(db, adminEmail)) fail(409, 'already_member');
     const logoUrl = body.logoFileId ? consumeUpload(db, actor, body.logoFileId, 'company_logo') : null;
     const company: DbCompany = {
       id: nextId('co'),
@@ -45,13 +48,14 @@ export const companyHandlers: HttpHandler[] = [
       contactEmail: body.contactEmail,
       logoUrl,
       brand: body.brand,
+      kind: body.kind,
       status: 'active',
       createdAt: isoNow(),
     };
     db.companies.push(company);
-    inviteUser(db, body.adminEmail, 'company_admin', company.id);
+    inviteUser(db, adminEmail, 'company_admin', company.id);
     recordAudit(db, actor, 'company.created', company.name, company.id);
-    recordAudit(db, actor, 'member.invited', body.adminEmail, company.id);
+    recordAudit(db, actor, 'member.invited', adminEmail, company.id);
     return json(toCompany(db, company), 201);
   }),
 
@@ -69,11 +73,23 @@ export const companyHandlers: HttpHandler[] = [
     if (body.name !== undefined) company.name = body.name;
     if (body.contactEmail !== undefined) company.contactEmail = body.contactEmail;
     if (body.brand !== undefined) company.brand = body.brand;
-    // T-BE-21: mudança de estado tem auditoria própria; se não houve mudança, é só 'company.updated'.
-    if (body.status !== undefined && body.status !== company.status) {
-      company.status = body.status;
+    // Passar a particular com mais de um membro é recusado: uma organização «de um» não tem equipa (T-BE-24).
+    const members = db.users.filter((user) => user.companyId === company.id).length;
+    if (body.kind === 'individual' && company.kind !== 'individual' && members > 1) {
+      fail(409, 'individual_single_member');
+    }
+    // T-BE-21 e T-BE-24: estado e tipo têm auditoria própria; sem mudança nenhuma, é só 'company.updated'.
+    const nextStatus = body.status !== undefined && body.status !== company.status ? body.status : null;
+    const nextKind = body.kind !== undefined && body.kind !== company.kind ? body.kind : null;
+    if (nextStatus !== null) {
+      company.status = nextStatus;
       recordAudit(db, actor, 'company.status_changed', company.name, company.id);
-    } else {
+    }
+    if (nextKind !== null) {
+      company.kind = nextKind;
+      recordAudit(db, actor, 'company.kind_changed', company.name, company.id);
+    }
+    if (nextStatus === null && nextKind === null) {
       recordAudit(db, actor, 'company.updated', company.name, company.id);
     }
     return json(toCompany(db, company));

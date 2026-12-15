@@ -10,6 +10,7 @@ export const auditActionLabels: Record<AuditAction, string> = {
   'company.created': 'Empresa criada',
   'company.updated': 'Empresa atualizada',
   'company.status_changed': 'Estado da empresa alterado',
+  'company.kind_changed': 'Tipo de cliente alterado',
   'member.invited': 'Membro convidado',
   'member.role_changed': 'Papel de membro alterado',
   'member.removed': 'Membro removido',

@@ -649,6 +649,54 @@ try {
   const ultimo = (historico.dados?.items ?? [])[0];
   certo(/^.•••@.•••\./.test(ultimo?.recipientMasked ?? ''), 'o histórico mostra o destinatário mascarado (regra 5)');
   certo(!JSON.stringify(historico.dados).includes(`cliente.${SUFIXO}@exemplo.test`), 'e o endereço completo nunca volta ao cliente');
+
+  // ------------------------------------------------------------------------------------------------
+  secao('9. Empresas e clientes particulares (T-BE-24)');
+
+  // Um particular é uma organização de um: a mesma tabela, as mesmas políticas. Sem `adminEmail`, o
+  // convite vai para o email de contacto — é o próprio que administra a sua organização.
+  const emailParticular = `verificacao.particular.${SUFIXO}@exemplo.test`;
+  const particular = await plataforma.pedir('/api/companies', {
+    metodo: 'POST',
+    corpo: {
+      kind: 'individual',
+      name: `${PREFIXO_EMPRESA} P ${SUFIXO}`,
+      contactEmail: emailParticular,
+      brand: marca,
+    },
+  });
+  igual(particular.status, 201, 'o platform_admin cria um cliente particular sem indicar administrador');
+  igual(particular.dados?.kind, 'individual', 'e a resposta diz que é um particular');
+  igual(particular.dados?.membersCount, 1, 'com exatamente um membro');
+  const contaParticular = await contaPorEmail(emailParticular);
+  certo(contaParticular !== null, 'o convite foi para o email de contacto (é o próprio que administra)');
+  if (contaParticular) criadas.push(contaParticular.id);
+
+  // A organização antiga continua a ser o que era: a migração não mexeu em nada do que já existia.
+  igual((await plataforma.pedir(`/api/companies/${empresaA}`)).dados?.kind, 'company', 'as empresas já criadas ficam como empresas');
+
+  // A empresa A tem administrador e editor: passá-la a particular criaria uma «organização de um» com
+  // dois membros. Recusado no servidor, com o código do contrato — e nada é escrito.
+  const recusaParticular = await plataforma.pedir(`/api/companies/${empresaA}`, {
+    metodo: 'PATCH',
+    corpo: { kind: 'individual' },
+  });
+  igual(recusaParticular.status, 409, 'uma empresa com vários membros não passa a particular');
+  igual(recusaParticular.dados?.error?.code, 'individual_single_member', 'com o código do contrato');
+  igual((await plataforma.pedir(`/api/companies/${empresaA}`)).dados?.kind, 'company', 'e continua a ser uma empresa');
+
+  // O sentido inverso é legítimo: um particular que constitui empresa. Fica em auditoria com ação própria.
+  const promovido = await plataforma.pedir(`/api/companies/${particular.dados?.id}`, {
+    metodo: 'PATCH',
+    corpo: { kind: 'company' },
+  });
+  igual(promovido.status, 200, 'um particular pode passar a empresa (sem recriar a organização)');
+  igual(promovido.dados?.kind, 'company', 'e a mudança fica registada no recurso');
+  const auditoriaKind = await plataforma.pedir('/api/audit?action=company.kind_changed&pageSize=5');
+  const registoKind = (auditoriaKind.dados?.items ?? [])[0];
+  igual(registoKind?.action, 'company.kind_changed', 'a mudança de tipo tem ação própria na auditoria (regra 11)');
+  // Os dois valores (`from`/`to`) ficam em `metadata`, que o contrato da auditoria não devolve ao cliente:
+  // isso verifica-se na base de dados, no bloco 10 do `docker-verificar.sh`.
 } catch (erro) {
   if (erro instanceof LimiteAtingido) {
     await limpar();
