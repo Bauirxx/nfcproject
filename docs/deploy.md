@@ -67,10 +67,16 @@ O envio de emails do Supabase tem um limite baixo de mensagens por hora. Para pr
 
 ## 7. Migrações pendentes e o espelho de `app.users` (ADR-0027, fase A)
 
-**Atalho:** `supabase/aplicar-pendentes.sql` junta, por ordem, as três migrações que faltam aplicar
-(`0001` corrigida, `0005` e `0006`). Abra o SQL Editor, cole o ficheiro inteiro e carregue em Run; depois
-siga do ponto 2. As três são idempotentes — aplicar duas vezes não faz diferença. Testado a 2026-12-04
-contra um cluster com o estado da produção (a `0001` antiga mais a `0002` a `0004`).
+**Atalho:** `supabase/aplicar-pendentes.sql` junta, por ordem, as sete migrações que faltam aplicar
+(`0001` corrigida, `0005`, `0006`, `0007`, `0008`, `0009` e `0010`). Abra o SQL Editor, cole o ficheiro
+inteiro e carregue em Run; depois siga do ponto 2. Todas são idempotentes — aplicar duas vezes não faz
+diferença. Testado a 2026-12-04 contra um cluster com o estado da produção (a `0001` antiga mais a `0002`
+a `0004`), e a 2026-12-14 contra o PostgreSQL do stack local.
+
+**A ordem entre a 0009 e a 0010 importa.** As duas reescrevem a lista fechada de ações do `audit_logs`
+inteira, por isso aplicar a 0009 **depois** da 0010 remove a ação `company.kind_changed` e a mudança de
+tipo de cliente passa a ser recusada pela base de dados. Correr este ficheiro inteiro, por ordem, repõe
+tudo; é por isso que ele é o caminho recomendado.
 
 Uma a uma, se preferir:
 
