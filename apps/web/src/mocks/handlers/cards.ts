@@ -11,12 +11,15 @@ import {
 import {
   cardCreateRequestSchema,
   cardListQuerySchema,
+  cardUnitLinkRequestSchema,
   cardUpdateRequestSchema,
   type Card,
   type CardHistory,
+  type CardPassport,
 } from '@nfc-business/shared/schemas';
 import { nextId, randomToken, type DbCard, type DbProfile, type DbUser, type MockDb } from '../db';
 import { isoNow, recordAudit } from '../domain';
+import { toAssignment } from './inventory';
 import { fail, json, paginate, readBody, readQuery, requireCompany, requirePermission, route } from './http';
 
 const STATUS_AFTER: Record<CardAction, CardStatus> = {
@@ -173,6 +176,59 @@ export const cardHandlers: HttpHandler[] = [
   }),
 
   ...CARD_ACTIONS.map(cardAction),
+
+  // Passaporte do cartão (T-BE-26): de onde veio o plástico e por onde andou.
+  route('get', '/api/cards/:id/passport', ({ db, param }) => {
+    const companyId = requireCompany(requirePermission(db, 'cards.view'));
+    const card = cardOr404(db, companyId, param('id'));
+    const history = db.cardAssignments
+      .filter((entry) => entry.companyId === companyId && entry.cardId === card.id)
+      .sort((a, b) => b.assignedAt.localeCompare(a.assignedAt))
+      .map((entry) => toAssignment(db, entry));
+    const active = history.find((entry) => entry.releasedAt === null) ?? null;
+    return json({
+      cardId: card.id,
+      cardLabel: card.label,
+      unit: active
+        ? { serial: active.serial, lotReference: active.lotReference, assignedAt: active.assignedAt }
+        : null,
+      history,
+    } satisfies CardPassport);
+  }),
+
+  // Ligar uma unidade física já atribuída à organização a este cartão (segundo ato do ADR-0035).
+  route('post', '/api/cards/:id/unit', async ({ db, request, param }) => {
+    const actor = requirePermission(db, 'cards.manage');
+    const companyId = requireCompany(actor);
+    const card = cardOr404(db, companyId, param('id'));
+    const body = await readBody(request, cardUnitLinkRequestSchema);
+    const assignment =
+      db.cardAssignments.find((entry) => entry.id === body.assignmentId && entry.companyId === companyId) ??
+      fail(404, 'not_found');
+    if (assignment.releasedAt !== null) fail(409, 'assignment_closed');
+    if (assignment.cardId !== null && assignment.cardId !== card.id) fail(409, 'unit_already_linked');
+    const ocupado = db.cardAssignments.some(
+      (entry) =>
+        entry.companyId === companyId && entry.cardId === card.id && entry.releasedAt === null && entry.id !== assignment.id,
+    );
+    if (ocupado) fail(409, 'card_already_has_unit');
+    assignment.cardId = card.id;
+    recordAudit(db, actor, 'card.unit_linked', assignment.serial);
+    return json(toAssignment(db, assignment));
+  }),
+
+  route('post', '/api/cards/:id/unit/unlink', ({ db, param }) => {
+    const actor = requirePermission(db, 'cards.manage');
+    const companyId = requireCompany(actor);
+    const card = cardOr404(db, companyId, param('id'));
+    const assignment =
+      db.cardAssignments.find(
+        (entry) => entry.companyId === companyId && entry.cardId === card.id && entry.releasedAt === null,
+      ) ?? fail(404, 'not_found');
+    assignment.cardId = null;
+    recordAudit(db, actor, 'card.unit_unlinked', assignment.serial);
+    return json(toAssignment(db, assignment));
+  }),
 
   route('get', '/api/cards/:id/history', ({ db, param }) => {
     const companyId = requireCompany(requirePermission(db, 'cards.view'));

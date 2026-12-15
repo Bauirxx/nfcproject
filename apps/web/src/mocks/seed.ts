@@ -14,7 +14,7 @@ import { MOCK_TOKENS, MOCK_USERS } from './credentials';
 import type { DbAuditEntry, DbCard, DbCardHistoryEntry, DbProfile, DbShare, DbUser, MockDb } from './db';
 
 /** Muda sempre que a forma dos dados muda: os dados guardados com outra versão são substituídos. */
-export const DB_VERSION = 3;
+export const DB_VERSION = 4;
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -387,6 +387,12 @@ export function createSeed(now: number): MockDb {
       },
     ],
     cards,
+    // O inventário e as delegações começam vazios: são atos da plataforma, não dados de demonstração
+    // (ADR-0031 — a base de dados local começa vazia, e a API simulada segue o mesmo critério aqui).
+    cardLots: [],
+    cardUnits: [],
+    cardAssignments: [],
+    accessGrants: [],
     profiles,
     shares,
     audit,

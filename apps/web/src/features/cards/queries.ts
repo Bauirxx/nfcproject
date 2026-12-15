@@ -1,8 +1,11 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { CardAction, CardStatus } from '@nfc-business/shared/constants';
 import {
+  cardAssignmentListSchema,
+  cardAssignmentSchema,
   cardHistorySchema,
   cardPageSchema,
+  cardPassportSchema,
   cardSchema,
   profilePageSchema,
   type CardCreateRequest,
@@ -24,6 +27,8 @@ export const cardKeys = {
   list: (query: CardListParams) => ['cards', 'list', query] as const,
   detail: (id: string) => ['cards', 'detail', id] as const,
   history: (id: string) => ['cards', 'history', id] as const,
+  passport: (id: string) => ['cards', 'passport', id] as const,
+  assignments: ['cards', 'assignments'] as const,
 };
 
 export function useCardsQuery(query: CardListParams) {
@@ -68,6 +73,47 @@ export function useCardAction(id: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (action: CardAction) => apiParsed(cardSchema, endpoints.cards.action(id, action), { method: 'POST' }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: cardKeys.all }),
+  });
+}
+
+// Passaporte do cartão físico (T-BE-26): de onde veio o plástico e por onde andou.
+
+export function useCardPassportQuery(id: string) {
+  return useQuery({
+    queryKey: cardKeys.passport(id),
+    queryFn: () => apiParsed(cardPassportSchema, endpoints.cards.passport(id)),
+  });
+}
+
+/**
+ * Unidades que a plataforma atribuiu a esta organização. Serve para escolher qual ligar ao cartão; as que já
+ * estão ligadas a outro cartão são filtradas aqui, e o servidor recusa-as de qualquer maneira.
+ */
+export function useCardAssignmentsQuery() {
+  return useQuery({
+    queryKey: cardKeys.assignments,
+    queryFn: () => apiParsed(cardAssignmentListSchema, endpoints.inventory.assignments),
+  });
+}
+
+// Ligar e desligar devolvem a atribuição, não o passaporte: o passaporte é recarregado a seguir, para que a
+// secção mostre sempre o que o servidor diz e não o que o cliente supôs.
+export function useLinkCardUnit(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { inlineError: true },
+    mutationFn: (assignmentId: string) =>
+      apiParsed(cardAssignmentSchema, endpoints.cards.unit(id), { method: 'POST', body: { assignmentId } }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: cardKeys.all }),
+  });
+}
+
+export function useUnlinkCardUnit(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { inlineError: true },
+    mutationFn: () => apiParsed(cardAssignmentSchema, endpoints.cards.unitUnlink(id), { method: 'POST' }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: cardKeys.all }),
   });
 }

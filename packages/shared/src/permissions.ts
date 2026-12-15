@@ -22,6 +22,12 @@ export const PERMISSIONS = [
   'account.manage',
   /** Diagnóstico de infraestrutura (cadeia de proxies). Só o operador da plataforma (ADR-0032). */
   'platform.diagnostics',
+  /** Inventário de cartões físicos: lotes, unidades e atribuições. Só o operador (T-BE-26). */
+  'inventory.manage',
+  /** Conceder e revogar acesso delegado aos dados privados de um cliente. Só o operador (T-BE-27). */
+  'access.manage',
+  /** Ver as delegações sobre a sua organização: é a transparência que dá sentido à delegação (T-BE-27). */
+  'access.view',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -35,6 +41,9 @@ const MATRIX: Record<Role, readonly Permission[]> = {
     'audit.view',
     'account.manage',
     'platform.diagnostics',
+    'inventory.manage',
+    'access.manage',
+    'access.view',
   ],
   company_admin: [
     'dashboard.view',
@@ -51,6 +60,7 @@ const MATRIX: Record<Role, readonly Permission[]> = {
     'analytics.view',
     'audit.view',
     'account.manage',
+    'access.view',
   ],
   company_editor: [
     'dashboard.view',
@@ -94,6 +104,11 @@ export const PERMISSION_SERVICE: Record<Permission, Service | null> = {
   'audit.view': null,
   'account.manage': null,
   'platform.diagnostics': null,
+  // O inventário é da plataforma: não é um serviço que um cliente contrate.
+  'inventory.manage': null,
+  // Saber quem acedeu aos seus dados não é um serviço que se compre: é de quem é dono dos dados.
+  'access.manage': null,
+  'access.view': null,
 };
 
 /**

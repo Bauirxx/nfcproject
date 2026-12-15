@@ -3,6 +3,7 @@ import { http, HttpResponse } from 'msw';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { MOCK_TOKENS } from '@/mocks/credentials';
+import { getDb } from '@/mocks/db';
 import { server } from '@/mocks/server';
 import { renderApp } from '@/test/utils';
 
@@ -57,5 +58,60 @@ describe('CardDetailPage', () => {
   it('mostra o histórico do cartão', async () => {
     renderApp({ route: '/painel/cartoes/c_paula', as: 'u_ana' });
     expect(await screen.findByText('Cartão criado')).toBeInTheDocument();
+  });
+  it('mostra o passaporte vazio nos cartões sem plástico associado', async () => {
+    renderApp({ route: '/painel/cartoes/c_paula', as: 'u_ana' });
+    expect(await screen.findByText('Este cartão ainda não tem nenhum cartão físico associado.')).toBeInTheDocument();
+    // Sem unidades atribuídas à organização, também não há nada para ligar — e diz-se.
+    expect(await screen.findByText('Não tem unidades disponíveis para ligar.')).toBeInTheDocument();
+  });
+
+  it('liga e desliga uma unidade física atribuída à organização', async () => {
+    const user = userEvent.setup();
+    const db = getDb();
+    db.cardLots.push({
+      id: 'lot_teste',
+      reference: 'L-2026-009',
+      supplier: 'Chips Lda',
+      chipModel: 'NTAG215',
+      receivedAt: null,
+      notes: null,
+      createdAt: new Date().toISOString(),
+    });
+    db.cardUnits.push({
+      id: 'u_teste',
+      lotId: 'lot_teste',
+      serial: 'S-0009',
+      status: 'assigned',
+      notes: null,
+      createdAt: new Date().toISOString(),
+    });
+    db.cardAssignments.push({
+      id: 'as_teste',
+      unitId: 'u_teste',
+      companyId: 'co_acme',
+      cardId: null,
+      serial: 'S-0009',
+      lotReference: 'L-2026-009',
+      assignedAt: new Date().toISOString(),
+      releasedAt: null,
+      note: null,
+    });
+
+    renderApp({ route: '/painel/cartoes/c_paula', as: 'u_ana' });
+    const escolha = await screen.findByRole('combobox', { name: 'Ligar um cartão físico' });
+    await user.selectOptions(escolha, 'as_teste');
+    await user.click(screen.getByRole('button', { name: 'Ligar um cartão físico' }));
+
+    expect(await screen.findByText('Cartão físico ligado.')).toBeInTheDocument();
+    // Duas vezes: no plástico que o cartão tem agora e na linha do histórico.
+    expect(await screen.findAllByText('S-0009')).toHaveLength(2);
+    expect(screen.getByText('L-2026-009')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Desligar' }));
+    expect(await screen.findByText('Cartão físico desligado.')).toBeInTheDocument();
+    // Desligar não devolve o plástico à plataforma: continua atribuído à organização.
+    expect(db.cardAssignments[0]?.cardId).toBeNull();
+    expect(db.cardAssignments[0]?.releasedAt).toBeNull();
   });
 });

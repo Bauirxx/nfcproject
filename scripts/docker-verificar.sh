@@ -86,6 +86,9 @@ limpar_empresas() {
 begin;
 alter table app.audit_logs disable trigger audit_logs_no_change;
 delete from app.audit_logs where company_id in (select id from app.companies where name like 'Verificacao %');
+-- Os lotes do inventário não pertencem a nenhuma organização, por isso não saem com elas (T-BE-26).
+delete from app.card_units where lot_id in (select id from app.card_lots where reference like 'L-VER-%');
+delete from app.card_lots where reference like 'L-VER-%';
 with apagadas as (delete from app.companies where name like 'Verificacao %' returning 1) select count(*) from apagadas;
 alter table app.audit_logs enable trigger audit_logs_no_change;
 commit;
@@ -191,6 +194,49 @@ verificar 'a mudança de serviços guardou o que foi tirado' 'cards' \
 verificar 'nem com o contexto da própria empresa a aplicação apaga contratos' '5' \
   "$(como_backend_na_empresa "$EMPRESA" "delete from app.company_services where company_id = '$EMPRESA';" >/dev/null; como_postgres "select count(*) from app.company_services where company_id = '$EMPRESA'" | tail -1 | tr -d '[:space:]')"
 
+# T-BE-26: o inventário é da plataforma. O cliente não lê lotes nem unidades, mesmo com o seu contexto —
+# e, como um `select` sem autorização devolve zero linhas em silêncio, é pelo número que se vê. A empresa
+# aqui é a que recebeu a unidade na secção 11 da verificação funcional, não a última criada.
+EMPRESA_INV="$(como_postgres 'select company_id from app.card_assignments order by assigned_at desc limit 1' | tail -1 | tr -d '[:space:]')"
+verificar 'a atribuição criada pela verificação está na base de dados' 'sim' \
+  "$([ -n "$EMPRESA_INV" ] && echo sim || echo nao)"
+verificar 'nem com o seu contexto o cliente lê os lotes da plataforma' '0' \
+  "$(como_backend_na_empresa "$EMPRESA_INV" 'select count(*) from app.card_lots;' | sed -n '2p' | tr -d '[:space:]')"
+verificar 'nem as unidades físicas' '0' \
+  "$(como_backend_na_empresa "$EMPRESA_INV" 'select count(*) from app.card_units;' | sed -n '2p' | tr -d '[:space:]')"
+# A unidade que lhe foi vendida e depois devolvida: a atribuição fica, fechada. É o passaporte do cartão.
+verificar 'mas lê a sua própria atribuição, já fechada' 'sim' \
+  "$(como_backend_na_empresa "$EMPRESA_INV" "select count(*) from app.card_assignments where company_id = '$EMPRESA_INV';" | sed -n '2p' | tr -d '[:space:]' | sed 's/^0$/nao/;s/^[1-9].*/sim/')"
+# O id da unidade vem de uma consulta privilegiada de propósito: com um `select from app.card_units` dentro
+# do contexto do cliente, a RLS devolvia zero linhas, o `insert` afetava zero linhas **sem erro**, e a
+# verificação dizia «recusado» sem a política de insert ter sido posta à prova.
+UNIDADE_INV="$(como_postgres "select unit_id from app.card_assignments where company_id = '$EMPRESA_INV' limit 1" | tail -1 | tr -d '[:space:]')"
+verificar 'e não cria atribuições (a venda é da plataforma)' 'recusado' \
+  "$(foi_recusado "$(como_backend_na_empresa "$EMPRESA_INV" "insert into app.card_assignments (unit_id, company_id, serial, lot_reference) values ('$UNIDADE_INV', '$EMPRESA_INV', 'T-RLS', 'L-RLS');")")"
+
+# T-BE-27: sem delegação ativa, o contexto de operador não lê os dados privados de um cliente. É a
+# diferença entre a política antiga (`is_platform_admin or ...`) e a desta migração.
+como_operador() {
+  compose exec -T -e PGPASSWORD="$SENHA" db \
+    psql -h 127.0.0.1 -U app_backend -d postgres -tAq 2>&1 <<SQL | tr -d '\r' || true
+begin;
+select set_config('app.is_platform_admin', 'true', true);
+$1
+commit;
+SQL
+}
+verificar 'sem delegação, o contexto de operador não lê perfis de clientes' '0' \
+  "$(como_operador 'select count(*) from app.profiles;' | sed -n '2p' | tr -d '[:space:]')"
+verificar 'nem os envios de contacto, que são dados de terceiros' '0' \
+  "$(como_operador 'select count(*) from app.contact_shares;' | sed -n '2p' | tr -d '[:space:]')"
+# Dados de operação: o operador mantém o acesso, senão não há suporte nem faturação (ADR-0036).
+verificar 'mas continua a ver os cartões vendidos (dados de operação)' 'sim' \
+  "$(como_operador 'select count(*) from app.cards;' | sed -n '2p' | tr -d '[:space:]' | sed 's/^0$/nao/;s/^[1-9].*/sim/')"
+# A linha da delegação em si já não está cá: `grantee_id` tem `on delete cascade` e a verificação funcional
+# apaga as contas que criou antes de chegarmos aqui. O que fica — e é o que a regra 11 exige — é a auditoria.
+verificar 'o motivo da delegação ficou na auditoria' 'sim' \
+  "$(como_postgres "select count(*) > 0 from app.audit_logs where action = 'access.granted' and metadata->>'reason' <> ''" | tail -1 | tr -d '[:space:]' | sed 's/^t$/sim/;s/^f$/nao/')"
+
 verificar 'nenhuma password nem token nos audit_logs' 'nao' \
   "$(como_postgres "select count(*) > 0 from app.audit_logs where (to_jsonb(app.audit_logs.*)::text ~* '(password|secret|bearer |eyJ)')" | tail -1 | tr -d '[:space:]' | sed 's/^t$/sim/;s/^f$/nao/')"
 
@@ -198,6 +244,8 @@ echo
 echo '11. Limpeza'
 verificar 'as empresas da verificação foram apagadas' '0' \
   "$(limpar_empresas >/dev/null; como_postgres "select count(*) from app.companies where name like 'Verificacao %'" | tail -1 | tr -d '[:space:]')"
+verificar 'e os lotes de inventário da verificação também' '0' \
+  "$(como_postgres "select count(*) from app.card_lots where reference like 'L-VER-%'" | tail -1 | tr -d '[:space:]')"
 # Se o gatilho ficasse desligado, a garantia de append-only ficava silenciosamente desfeita.
 verificar 'e o gatilho append-only do audit_logs voltou a ficar ligado' 'O' \
   "$(como_postgres "select tgenabled from pg_trigger where tgname = 'audit_logs_no_change'" | tail -1 | tr -d '[:space:]')"

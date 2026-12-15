@@ -1,7 +1,8 @@
 -- NFC Business: migrações pendentes, por ordem, num único colar.
 -- Atualizado em 2026-12-15 para incluir a fase B do ADR-0027 (migração 0007), a 0008 (privilégios
 -- mínimos do app_backend), a 0009 (desativar empresas, T-BE-21), a 0010 (empresas e clientes
--- particulares, T-BE-24) e a 0011 (serviços contratados, T-BE-25). Procedimento em docs/deploy.md.
+-- particulares, T-BE-24), a 0011 (serviços contratados, T-BE-25), a 0012 (inventário de cartões
+-- físicos, T-BE-26) e a 0013 (acesso delegado, T-BE-27). Procedimento em docs/deploy.md.
 --
 -- COMO APLICAR
 --   1. Supabase > SQL Editor > New query.
@@ -9,7 +10,7 @@
 --   3. LER O RELATÓRIO no fim da 0006. Cada linha é uma conta que precisa de uma decisão sua
 --      (docs/deploy.md, secção 7, ponto 2). Vazio é o ideal.
 --
--- Pode correr-se mais do que uma vez: as oito migrações são idempotentes, e isso é verificado por
+-- Pode correr-se mais do que uma vez: as dez migrações são idempotentes, e isso é verificado por
 -- `scripts/test-migrations.sh` a cada push (job «Base de dados» do CI).
 --
 -- O QUE CADA UMA FAZ
@@ -40,11 +41,28 @@
 --         passa a ser papel ∩ serviços contratados. NÃO É DESTRUTIVA E NÃO MUDA COMPORTAMENTO: contrata
 --         todos os serviços a todas as organizações que já existem, por isso, depois de aplicar, toda a
 --         gente pode exatamente o que podia antes. T-BE-25, ADR-0034.
+--   0012  Cria o inventário de cartões físicos: `app.card_lots` (lotes comprados), `app.card_units`
+--         (unidades com número de série) e `app.card_assignments` (que unidade foi para que organização e
+--         a que cartão dela está ligada), com dois índices únicos parciais a garantir a atribuição única.
+--         NÃO É DESTRUTIVA: não toca em `app.cards`, nos perfis, na vista pública nem em nenhum token —
+--         os cartões já vendidos continuam iguais, apenas sem unidade física associada. T-BE-26, ADR-0035.
+--   0013  Cria `app.access_grants` e a função `app.tem_delegacao`, e troca as políticas de `app.profiles` e
+--         `app.contact_shares` para exigirem delegação ativa em vez de bastar ser operador da plataforma.
+--         É A ÚNICA DESTA SÉRIE QUE MUDA COMPORTAMENTO: depois de aplicada, uma sessão de `platform_admin`
+--         deixa de ler os perfis e os envios de contacto dos clientes (o nome do perfil desaparece do
+--         painel de estatísticas do operador; os cartões e os números continuam todos lá). Os dados de
+--         operação — cartões, estatísticas, auditoria, organizações e contratos — não mudam. T-BE-27,
+--         ADR-0036.
 --
--- A ORDEM ENTRE A 0009, A 0010 E A 0011 IMPORTA: cada uma reescreve a lista fechada de ações do
+-- A ORDEM ENTRE A 0009, A 0010, A 0011, A 0012 E A 0013 IMPORTA: cada uma reescreve a lista fechada de ações do
 -- `audit_logs` inteira. Aplicar uma delas depois de uma posterior tira as ações da posterior, e o registo
 -- dessas ações passa a ser recusado pela base de dados. Correr este ficheiro inteiro, por ordem, repõe
 -- tudo.
+--
+-- A 0012 E A 0013 TÊM DE SER APLICADAS ANTES DO DEPLOY DO CÓDIGO DAS T-BE-26 E T-BE-27, pelo mesmo motivo
+-- da 0011: sem as tabelas, os endpoints novos do inventário e dos acessos respondem com erro. A 0013 muda
+-- comportamento ao ser aplicada (ver acima), e é reversível devolvendo às políticas de `app.profiles` e
+-- `app.contact_shares` a forma antiga (`is_platform_admin or company_id = ...`), que está no ADR-0036.
 --
 -- A 0011 TEM DE SER APLICADA ANTES DE O CÓDIGO DA T-BE-25 ESTAR EM PRODUÇÃO. Com o código novo e sem a
 -- migração, o `SessionService` não encontra `app.company_services`, a sessão fica sem serviços e — porque
@@ -664,3 +682,345 @@ alter table app.audit_logs add constraint audit_logs_action_check check (action 
 -- isso os grants repetem-se aqui, explícitos (mesmo critério da 0008).
 grant select, insert, update, delete on app.company_services to app_backend;
 grant select, insert, update, delete on app.services         to app_backend;
+
+-- ===========================================================================
+-- 0012_inventario_de_cartoes.sql
+-- ===========================================================================
+-- NFC Business: migração 0012 (inventário de cartões: lotes, números de série e atribuição única, T-BE-26).
+-- Aplicar no Supabase: SQL Editor -> colar -> Run (depois da 0011). Pode correr-se mais do que uma vez.
+--
+-- PORQUÊ:
+--
+-- A serigrafia compra cartões em lote, grava os chips e vende-os. Até aqui a plataforma só conhecia o
+-- **cartão lógico** (`app.cards`): um token, um perfil, uma empresa. Não havia nada que representasse o
+-- **cartão físico** — o plástico com um número de série, comprado num lote, de um fornecedor, com um modelo
+-- de chip. Sem isso não há como responder a «este cartão é de que lote?», «este lote já foi todo vendido?»
+-- ou «este plástico já esteve com outro titular?».
+--
+-- O MODELO, E PORQUE NÃO É O ÓBVIO:
+--
+-- A tentação é pôr o número de série em `app.cards` e acabar. Não serve: uma unidade física existe **antes**
+-- de ser vendida, e `app.cards.company_id` é `not null` de propósito — é a única fronteira de isolamento da
+-- aplicação (regra 2). Tornar essa coluna anulável para caber stock por vender enfraquecia todas as
+-- políticas RLS e todos os testes de isolamento de uma vez.
+--
+-- Por isso são três tabelas, com donos diferentes:
+--
+--   * `app.card_lots`  — lotes comprados. São da **plataforma**, não de nenhum cliente.
+--   * `app.card_units` — unidades físicas de um lote, cada uma com o seu número de série. Também da
+--                        plataforma. Uma unidade em stock não pertence a ninguém.
+--   * `app.card_assignments` — a ponte: que unidade foi para que organização e, dentro dela, a que cartão
+--                        lógico está ligada. É a única das três que o cliente vê, e só as suas linhas.
+--
+-- ATRIBUIÇÃO ÚNICA, GARANTIDA PELA BASE DE DADOS:
+--
+-- Dois índices únicos parciais, e não verificações no código:
+--   * uma unidade física tem no máximo **uma** atribuição aberta (`released_at is null`);
+--   * um cartão lógico tem no máximo **uma** unidade física ligada ao mesmo tempo.
+-- Uma condição de corrida entre dois pedidos simultâneos não consegue furar um índice único; consegue sempre
+-- furar um `select` seguido de `insert`.
+--
+-- DUAS FASES, PORQUE SÃO DOIS ATOS DIFERENTES:
+--
+--   1. A plataforma **atribui** uma unidade a uma organização (a venda). `card_id` fica nulo.
+--   2. O cliente **liga** essa unidade a um dos seus cartões, dentro do painel dele.
+--
+-- É assim e não «a plataforma atribui diretamente ao cartão do cliente» por causa da exigência do pedido: a
+-- administração global controla a prestação do serviço, mas não deve ter acesso indiscriminado aos dados
+-- privados dos clientes. O operador não vê — nem precisa de ver — a lista de cartões lógicos de um cliente.
+--
+-- O número de série e a referência do lote ficam **desnormalizados** na atribuição. Não é descuido: é o que
+-- permite ao cliente ver o passaporte do seu cartão sem um segundo caminho de autorização a ler tabelas da
+-- plataforma. A atribuição é o facto que o cliente pode ver, e carrega o que ele pode ver.
+--
+-- NÃO É DESTRUTIVA: não toca em `app.cards`, `app.profiles`, na vista pública nem em nenhum token. Os cartões
+-- já vendidos continuam a funcionar exatamente como antes — simplesmente ainda não têm unidade física
+-- associada, e o passaporte deles di-lo em vez de falhar.
+
+-- ---------------------------------------------------------------------------
+-- 1. Lotes comprados
+-- ---------------------------------------------------------------------------
+create table if not exists app.card_lots (
+  id          text primary key default ('lot_' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 10)),
+  reference   text not null unique,
+  supplier    text not null,
+  chip_model  text not null,
+  received_at date,
+  notes       text,
+  created_at  timestamptz not null default now()
+);
+
+-- ---------------------------------------------------------------------------
+-- 2. Unidades físicas
+-- ---------------------------------------------------------------------------
+-- `stock`    — comprada, por vender;
+-- `assigned` — atribuída a uma organização (tem atribuição aberta);
+-- `returned` — devolvida pelo cliente, de volta ao armazém;
+-- `damaged`  — inutilizada (chip queimado, plástico partido);
+-- `retired`  — fora de serviço de forma definitiva.
+create table if not exists app.card_units (
+  id         text primary key default ('u_' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 10)),
+  lot_id     text not null references app.card_lots(id) on delete cascade,
+  serial     text not null,
+  status     text not null default 'stock'
+               check (status in ('stock', 'assigned', 'returned', 'damaged', 'retired')),
+  notes      text,
+  created_at timestamptz not null default now(),
+  -- O número de série é único **dentro do lote**: fornecedores diferentes repetem numerações.
+  unique (lot_id, serial)
+);
+create index if not exists card_units_lot_idx on app.card_units(lot_id);
+create index if not exists card_units_status_idx on app.card_units(status) where status = 'stock';
+
+-- ---------------------------------------------------------------------------
+-- 3. Atribuições (a ponte, e o passaporte)
+-- ---------------------------------------------------------------------------
+create table if not exists app.card_assignments (
+  id            text primary key default ('as_' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 10)),
+  unit_id       text not null references app.card_units(id) on delete cascade,
+  company_id    text not null references app.companies(id) on delete cascade,
+  -- Nulo entre a venda e o momento em que o cliente liga a unidade a um cartão seu.
+  card_id       text references app.cards(id) on delete set null,
+  -- Desnormalizados de propósito (ver o cabeçalho): é o que o cliente pode ver do inventário.
+  serial        text not null,
+  lot_reference text not null,
+  assigned_at   timestamptz not null default now(),
+  released_at   timestamptz,
+  note          text
+);
+create index if not exists card_assignments_company_idx on app.card_assignments(company_id);
+create index if not exists card_assignments_card_idx on app.card_assignments(card_id);
+create index if not exists card_assignments_unit_idx on app.card_assignments(unit_id);
+
+-- A atribuição única, garantida pela base de dados e não pelo código.
+create unique index if not exists card_assignments_unit_ativa
+  on app.card_assignments(unit_id) where released_at is null;
+create unique index if not exists card_assignments_card_ativo
+  on app.card_assignments(card_id) where released_at is null and card_id is not null;
+
+-- ---------------------------------------------------------------------------
+-- 4. RLS (regra 3): ativa, políticas sempre `to app_backend`
+-- ---------------------------------------------------------------------------
+alter table app.card_lots        enable row level security;
+alter table app.card_units       enable row level security;
+alter table app.card_assignments enable row level security;
+
+-- Lotes e unidades são inventário da plataforma: nenhum cliente os lê, nem o seu.
+drop policy if exists card_lots_rw on app.card_lots;
+create policy card_lots_rw on app.card_lots for all to app_backend
+  using (current_setting('app.is_platform_admin', true) = 'true')
+  with check (current_setting('app.is_platform_admin', true) = 'true');
+
+drop policy if exists card_units_rw on app.card_units;
+create policy card_units_rw on app.card_units for all to app_backend
+  using (current_setting('app.is_platform_admin', true) = 'true')
+  with check (current_setting('app.is_platform_admin', true) = 'true');
+
+-- Atribuições: o cliente vê as suas (é o inventário físico dele), o operador vê todas (é o registo da venda).
+drop policy if exists card_assignments_read on app.card_assignments;
+create policy card_assignments_read on app.card_assignments for select to app_backend
+  using (
+    current_setting('app.is_platform_admin', true) = 'true'
+    or company_id = current_setting('app.company_id', true)
+  );
+
+-- Criar e apagar atribuições é da plataforma: é ela que vende e que recebe devoluções.
+drop policy if exists card_assignments_insert on app.card_assignments;
+create policy card_assignments_insert on app.card_assignments for insert to app_backend
+  with check (current_setting('app.is_platform_admin', true) = 'true');
+
+drop policy if exists card_assignments_delete on app.card_assignments;
+create policy card_assignments_delete on app.card_assignments for delete to app_backend
+  using (current_setting('app.is_platform_admin', true) = 'true');
+
+-- Alterar: o operador (fechar a atribuição) e o cliente, na sua própria linha (ligar a unidade a um cartão).
+-- A RLS dá o âmbito da **linha**; qual das colunas pode mudar é da API, que só escreve `card_id` no caminho
+-- do cliente. RLS não exprime restrições por coluna, e fingir que exprime seria pior do que dizê-lo aqui.
+drop policy if exists card_assignments_update on app.card_assignments;
+create policy card_assignments_update on app.card_assignments for update to app_backend
+  using (
+    current_setting('app.is_platform_admin', true) = 'true'
+    or company_id = current_setting('app.company_id', true)
+  )
+  with check (
+    current_setting('app.is_platform_admin', true) = 'true'
+    or company_id = current_setting('app.company_id', true)
+  );
+
+-- ---------------------------------------------------------------------------
+-- 5. Ações novas na lista fechada do `audit_logs` (regra 11)
+-- ---------------------------------------------------------------------------
+-- ATENÇÃO À ORDEM: cada migração reescreve a lista **inteira**. Aplicar sempre por ordem crescente.
+alter table app.audit_logs drop constraint if exists audit_logs_action_check;
+alter table app.audit_logs add constraint audit_logs_action_check check (action in (
+  'auth.login', 'auth.login_failed', 'auth.logout', 'auth.mfa_enabled', 'auth.password_changed',
+  'auth.sessions_revoked', 'company.created', 'company.updated', 'company.status_changed',
+  'company.kind_changed', 'company.services_changed',
+  'member.invited', 'member.role_changed', 'member.removed', 'member.mfa_reset',
+  'card.created', 'card.updated', 'card.activated', 'card.deactivated', 'card.lost', 'card.blocked',
+  'card.unit_linked', 'card.unit_unlinked',
+  'inventory.lot_created', 'inventory.units_added', 'inventory.unit_assigned', 'inventory.unit_released',
+  'profile.created', 'profile.updated', 'contact.sent'
+));
+
+-- ---------------------------------------------------------------------------
+-- 6. Privilégios do app_backend
+-- ---------------------------------------------------------------------------
+grant select, insert, update, delete on app.card_lots        to app_backend;
+grant select, insert, update, delete on app.card_units       to app_backend;
+grant select, insert, update, delete on app.card_assignments to app_backend;
+
+-- ===========================================================================
+-- 0013_acesso_delegado.sql
+-- ===========================================================================
+-- NFC Business: migração 0013 (acesso delegado aos dados privados dos clientes, T-BE-27).
+-- Aplicar no Supabase: SQL Editor -> colar -> Run (depois da 0012). Pode correr-se mais do que uma vez.
+--
+-- PORQUÊ:
+--
+-- Desde a migração 0001 que todas as políticas RLS das tabelas de cliente começam por
+-- `current_setting('app.is_platform_admin', true) = 'true' or ...`. Isso dá ao operador da plataforma
+-- acesso de leitura e escrita a **tudo** o que é de todos os clientes, ao nível da base de dados, sem
+-- rasto nenhum. Hoje a matriz de permissões não lhe dá endpoints para o fazer — mas a proteção fica toda do
+-- lado da aplicação, e o pedido de evolução é explícito: a administração global controla a prestação do
+-- serviço, mas **não deve possuir acesso indiscriminado aos dados privados dos clientes**.
+--
+-- O QUE MUDA, E ONDE SE TRAÇA A LINHA:
+--
+-- Nem todos os dados de um cliente são privados no mesmo sentido, e fingir que são tornaria a plataforma
+-- impossível de operar. A linha fica assim, e está no ADR-0036:
+--
+--   * **Dados privados** — `app.profiles` (contactos, biografia, fotografia) e `app.contact_shares`
+--     (nome, email e telefone de terceiros que nunca usaram a plataforma). O operador deixa de lhes aceder
+--     por ser operador: precisa de uma **delegação ativa** daquela organização.
+--   * **Dados de operação** — `app.cards`, `app.analytics_events`, `app.audit_logs`, `app.companies`,
+--     `app.company_services`. É o que foi vendido, se está a funcionar, quanto é usado e quem fez o quê.
+--     Sem isto não há suporte, faturação nem prestação de contas. O operador continua a aceder.
+--
+-- Uma delegação tem âmbito (a organização), motivo escrito, validade e autor. Expira sozinha. Fica em
+-- auditoria ao ser criada e ao ser revogada. É o contrário do acesso permanente e silencioso de hoje.
+--
+-- NÃO É DESTRUTIVA, MAS **MUDA COMPORTAMENTO** — é a primeira migração desta série que muda:
+-- depois de aplicada, uma sessão de `platform_admin` deixa de ler `app.profiles` e `app.contact_shares` de
+-- qualquer organização. Nenhum endpoint de hoje depende disso para o operador (a matriz de permissões não
+-- lhe dá `profiles.view` nem `contact.send`), com uma exceção conhecida e tratada: o painel de estatísticas
+-- do operador faz `left join app.profiles` para mostrar o nome do perfil de cada cartão. Depois desta
+-- migração esse nome passa a vir vazio para o operador, e os cartões e os números continuam todos lá — que
+-- é exatamente o comportamento pretendido. Está verificado nos dois lados.
+
+-- ---------------------------------------------------------------------------
+-- 1. Delegações
+-- ---------------------------------------------------------------------------
+create table if not exists app.access_grants (
+  id           text primary key default ('ag_' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 10)),
+  company_id   text not null references app.companies(id) on delete cascade,
+  -- A quem é dado o acesso. Normalmente o próprio operador que o pede.
+  grantee_id   uuid not null references app.users(id) on delete cascade,
+  -- Emails desnormalizados, pelo mesmo motivo do número de série nas atribuições (ADR-0035): a organização
+  -- tem de poder ver **quem** acedeu aos seus dados, e um `join app.users` não lhe serve — o operador não
+  -- pertence à organização dela, por isso a RLS de `app.users` esconde-lhe a linha e a delegação
+  -- desaparecia da lista. O facto que o cliente pode ver carrega o que ele pode ver.
+  grantee_email     text not null,
+  created_by_email  text,
+  -- Motivo escrito, obrigatório: uma delegação sem motivo é um acesso permanente com outro nome.
+  reason       text not null check (length(btrim(reason)) between 10 and 300),
+  expires_at   timestamptz not null,
+  revoked_at   timestamptz,
+  created_by   uuid references app.users(id) on delete set null,
+  created_at   timestamptz not null default now()
+);
+-- Instalações que já tenham a versão anterior desta tabela: acrescenta as colunas e preenche-as. Idempotente.
+alter table app.access_grants add column if not exists grantee_email text;
+alter table app.access_grants add column if not exists created_by_email text;
+update app.access_grants g set grantee_email = u.email
+  from app.users u where u.id = g.grantee_id and g.grantee_email is null;
+update app.access_grants g set created_by_email = u.email
+  from app.users u where u.id = g.created_by and g.created_by_email is null;
+alter table app.access_grants alter column grantee_email set not null;
+
+create index if not exists access_grants_company_idx on app.access_grants(company_id);
+create index if not exists access_grants_grantee_idx on app.access_grants(grantee_id);
+
+-- ---------------------------------------------------------------------------
+-- 2. A função que as políticas passam a usar
+-- ---------------------------------------------------------------------------
+-- `stable` porque só lê; `security definer` **não**, de propósito: a função corre com os privilégios de quem
+-- a chama e a própria tabela tem RLS, por isso a leitura passa pela política de leitura das delegações, que
+-- deixa cada um ver as suas. `search_path` fixo para a função não depender do caminho do chamador.
+create or replace function app.tem_delegacao(alvo text) returns boolean
+language sql stable
+set search_path = app, pg_catalog
+as $$
+  select exists (
+    select 1 from app.access_grants g
+     where g.company_id = alvo
+       and g.grantee_id = nullif(current_setting('app.user_id', true), '')::uuid
+       and g.revoked_at is null
+       and g.expires_at > now()
+  );
+$$;
+
+comment on function app.tem_delegacao(text) is
+  'Verdadeiro se o utilizador da sessão tem uma delegação ativa sobre a organização (T-BE-27).';
+
+-- ---------------------------------------------------------------------------
+-- 3. RLS das próprias delegações
+-- ---------------------------------------------------------------------------
+alter table app.access_grants enable row level security;
+
+-- Cada um vê as suas delegações; o operador vê todas (é ele que as concede e que presta contas por elas).
+drop policy if exists access_grants_read on app.access_grants;
+create policy access_grants_read on app.access_grants for select to app_backend
+  using (
+    current_setting('app.is_platform_admin', true) = 'true'
+    or grantee_id = nullif(current_setting('app.user_id', true), '')::uuid
+    or company_id = current_setting('app.company_id', true)
+  );
+
+-- Conceder e revogar é do operador. Um cliente não se concede acesso a si próprio nem o revoga ao operador
+-- pela base de dados — a revogação a pedido do cliente passa pelo operador, que fica com o registo.
+drop policy if exists access_grants_write on app.access_grants;
+create policy access_grants_write on app.access_grants for all to app_backend
+  using (current_setting('app.is_platform_admin', true) = 'true')
+  with check (current_setting('app.is_platform_admin', true) = 'true');
+
+-- ---------------------------------------------------------------------------
+-- 4. As políticas dos dados privados deixam de bastar ao operador
+-- ---------------------------------------------------------------------------
+-- `app.profiles`: a própria organização, ou quem tem delegação ativa sobre ela.
+drop policy if exists profiles_rw on app.profiles;
+create policy profiles_rw on app.profiles for all to app_backend
+  using (company_id = current_setting('app.company_id', true) or app.tem_delegacao(company_id))
+  with check (company_id = current_setting('app.company_id', true) or app.tem_delegacao(company_id));
+
+-- `app.contact_shares`: idem. São dados de terceiros que nunca usaram a plataforma (regra 5).
+drop policy if exists contact_shares_rw on app.contact_shares;
+create policy contact_shares_rw on app.contact_shares for all to app_backend
+  using (company_id = current_setting('app.company_id', true) or app.tem_delegacao(company_id))
+  with check (company_id = current_setting('app.company_id', true) or app.tem_delegacao(company_id));
+
+-- As políticas de `app.cards`, `app.analytics_events`, `app.audit_logs`, `app.companies` e
+-- `app.company_services` **não** mudam: são dados de operação (ver o cabeçalho e o ADR-0036).
+
+-- ---------------------------------------------------------------------------
+-- 5. Ações novas na lista fechada do `audit_logs` (regra 11)
+-- ---------------------------------------------------------------------------
+-- ATENÇÃO À ORDEM: cada migração reescreve a lista **inteira**. Aplicar sempre por ordem crescente.
+alter table app.audit_logs drop constraint if exists audit_logs_action_check;
+alter table app.audit_logs add constraint audit_logs_action_check check (action in (
+  'auth.login', 'auth.login_failed', 'auth.logout', 'auth.mfa_enabled', 'auth.password_changed',
+  'auth.sessions_revoked', 'company.created', 'company.updated', 'company.status_changed',
+  'company.kind_changed', 'company.services_changed',
+  'member.invited', 'member.role_changed', 'member.removed', 'member.mfa_reset',
+  'card.created', 'card.updated', 'card.activated', 'card.deactivated', 'card.lost', 'card.blocked',
+  'card.unit_linked', 'card.unit_unlinked',
+  'inventory.lot_created', 'inventory.units_added', 'inventory.unit_assigned', 'inventory.unit_released',
+  'access.granted', 'access.revoked',
+  'profile.created', 'profile.updated', 'contact.sent'
+));
+
+-- ---------------------------------------------------------------------------
+-- 6. Privilégios do app_backend
+-- ---------------------------------------------------------------------------
+grant select, insert, update, delete on app.access_grants to app_backend;
+grant execute on function app.tem_delegacao(text) to app_backend;

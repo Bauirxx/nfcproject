@@ -28,6 +28,16 @@ export function requirePermission(req: AuthedRequest, permission: Permission): S
   throw new ForbiddenException({ error: { code: missingService ? 'service_not_contracted' : 'forbidden' } });
 }
 
+/**
+ * A empresa da sessão (regra 2), ou 403. Sem empresa — o `platform_admin` — não há recursos de cliente a
+ * gerir. Vive aqui, com o resto da autorização, e não repetido em cada controlador: três cópias de uma
+ * verificação de acesso são três sítios onde ela pode divergir.
+ */
+export function requireCompany(user: SessionUser): string {
+  if (!user.companyId) throw new ForbiddenException({ error: { code: 'forbidden' } });
+  return user.companyId;
+}
+
 /** Contexto RLS da sessão: a empresa e o papel vêm sempre da sessão no servidor. */
 export function dbContextOf(user: SessionUser): DbContext {
   return { companyId: user.companyId, isPlatformAdmin: user.role === 'platform_admin' };

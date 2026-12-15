@@ -1,6 +1,7 @@
 // Todos os handlers da API simulada (ADR-0004). Qualquer outro pedido a /api/* recebe um 404 no formato do
 // contrato, para que nenhum pedido do frontend saia para a rede em desenvolvimento ou nos testes.
 import { http, type HttpHandler } from 'msw';
+import { accessHandlers } from './access';
 import { analyticsHandlers } from './analytics';
 import { auditHandlers } from './audit';
 import { authHandlers } from './auth';
@@ -8,6 +9,7 @@ import { cardHandlers } from './cards';
 import { companyHandlers } from './companies';
 import { contactShareHandlers } from './contact-shares';
 import { failure } from './http';
+import { inventoryHandlers } from './inventory';
 import { memberHandlers } from './members';
 import { profileHandlers } from './profiles';
 import { publicHandlers } from './public';
@@ -23,6 +25,8 @@ export const handlers: HttpHandler[] = [
   ...contactShareHandlers,
   ...analyticsHandlers,
   ...auditHandlers,
+  ...inventoryHandlers,
+  ...accessHandlers,
   ...publicHandlers,
   http.all('/api/*', () => failure(404, 'not_found')),
 ];

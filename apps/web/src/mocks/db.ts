@@ -4,6 +4,7 @@ import type {
   AuditAction,
   CardHistoryAction,
   CardStatus,
+  CardUnitStatus,
   Role,
   Service,
   ShareChannel,
@@ -68,6 +69,55 @@ export interface DbCard {
   history: DbCardHistoryEntry[];
   createdAt: string;
   updatedAt: string;
+}
+
+/** Lote comprado pela plataforma (T-BE-26). */
+export interface DbCardLot {
+  id: string;
+  reference: string;
+  supplier: string;
+  chipModel: string;
+  receivedAt: string | null;
+  notes: string | null;
+  createdAt: string;
+}
+
+/** Unidade física de um lote, com o seu número de série. */
+export interface DbCardUnit {
+  id: string;
+  lotId: string;
+  serial: string;
+  status: CardUnitStatus;
+  notes: string | null;
+  createdAt: string;
+}
+
+/** A ponte entre a unidade física e a organização (e, dentro dela, o cartão lógico). */
+export interface DbCardAssignment {
+  id: string;
+  unitId: string;
+  companyId: string;
+  cardId: string | null;
+  serial: string;
+  lotReference: string;
+  assignedAt: string;
+  releasedAt: string | null;
+  note: string | null;
+}
+
+/** Delegação de acesso aos dados privados de uma organização (T-BE-27). */
+export interface DbAccessGrant {
+  id: string;
+  companyId: string;
+  granteeId: string;
+  /** Desnormalizados como no backend: a organização tem de ver quem acedeu, sem ler a tabela de contas. */
+  granteeEmail: string;
+  createdByEmail: string | null;
+  createdById: string | null;
+  reason: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  createdAt: string;
 }
 
 export interface DbProfile {
@@ -148,6 +198,10 @@ export interface MockDb {
   users: DbUser[];
   companies: DbCompany[];
   cards: DbCard[];
+  cardLots: DbCardLot[];
+  cardUnits: DbCardUnit[];
+  cardAssignments: DbCardAssignment[];
+  accessGrants: DbAccessGrant[];
   profiles: DbProfile[];
   shares: DbShare[];
   audit: DbAuditEntry[];

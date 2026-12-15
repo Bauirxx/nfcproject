@@ -1,4 +1,5 @@
 import { Navigate, type RouteObject } from 'react-router';
+import { AccessPage } from '@/features/access/access-page';
 import { AccountPage } from '@/features/account/account-page';
 import { AcceptInvitePage } from '@/features/auth/accept-invite-page';
 import { LoginPage } from '@/features/auth/login-page';
@@ -11,6 +12,7 @@ import { CardsPage } from '@/features/cards/cards-page';
 import { CompaniesPage } from '@/features/companies/companies-page';
 import { CompanyFormPage } from '@/features/companies/company-form-page';
 import { DashboardPage } from '@/features/dashboard/dashboard-page';
+import { InventoryPage } from '@/features/inventory/inventory-page';
 import { StatsPage } from '@/features/analytics/stats-page';
 import { ThemesPage } from '@/features/themes/themes-page';
 import { AuditPage } from '@/features/audit/audit-page';
@@ -66,6 +68,15 @@ export const routes: RouteObject[] = [
                   { path: 'empresas/nova', element: <CompanyFormPage /> },
                   { path: 'empresas/:id', element: <CompanyFormPage /> },
                 ],
+              },
+              {
+                element: <RequirePermission permission="inventory.manage" />,
+                children: [{ path: 'inventario', element: <InventoryPage /> }],
+              },
+              {
+                // Ler delegações é também da própria organização (T-BE-27): daí `access.view` e não `access.manage`.
+                element: <RequirePermission permission="access.view" />,
+                children: [{ path: 'acessos', element: <AccessPage /> }],
               },
               {
                 element: <RequirePermission permission="members.manage" />,

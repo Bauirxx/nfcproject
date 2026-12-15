@@ -5,3 +5,5 @@ export * from './cards';
 export * from './profiles';
 export * from './contact-shares';
 export * from './analytics';
+export * from './inventory';
+export * from './access';

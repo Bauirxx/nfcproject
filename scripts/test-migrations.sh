@@ -434,6 +434,322 @@ delete from app.companies where id = 'co_t_sv11';
 SQL
 
 echo
+echo '14. Inventário de cartões físicos (migração 0012; T-BE-26)'
+# 14.1 As três tabelas existem, com RLS ativa e políticas só para o backend (regra 3).
+check 'as três tabelas do inventário existem' \
+  "$(sql "select count(*) from information_schema.tables where table_schema='app' and table_name in ('card_lots','card_units','card_assignments')")" \
+  '3'
+check 'RLS ativa nas três' \
+  "$(sql "select count(*) from pg_class where relnamespace = 'app'::regnamespace and relname in ('card_lots','card_units','card_assignments') and relrowsecurity")" \
+  '3'
+check 'nenhuma política do inventário aponta a anon ou authenticated' \
+  "$(sql "select count(*) from pg_policies where schemaname='app' and tablename in ('card_lots','card_units','card_assignments')
+          and (roles::text like '%anon%' or roles::text like '%authenticated%' or roles::text = '{public}')")" \
+  '0'
+
+# 14.2 Dados de teste: um lote com duas unidades, duas organizações e um cartão de cada uma.
+psql "$URL" -v ON_ERROR_STOP=1 -q <<'SQL' >/dev/null
+delete from app.card_assignments where serial like 'T-INV-%';
+delete from app.card_units where serial like 'T-INV-%';
+delete from app.card_lots where reference = 'L-T-INV';
+delete from app.cards where id in ('c_t_inv_a', 'c_t_inv_b');
+delete from app.companies where id in ('co_t_inv_a', 'co_t_inv_b');
+insert into app.companies (id, name, contact_email) values
+  ('co_t_inv_a', 'Inv A', 'inv-a@exemplo.test'),
+  ('co_t_inv_b', 'Inv B', 'inv-b@exemplo.test');
+insert into app.cards (id, company_id, label, token, status) values
+  ('c_t_inv_a', 'co_t_inv_a', 'Cartao A', 'TINVAAAAAAAAAAAAAAAAAA', 'active'),
+  ('c_t_inv_b', 'co_t_inv_b', 'Cartao B', 'TINVBBBBBBBBBBBBBBBBBB', 'active');
+insert into app.card_lots (id, reference, supplier, chip_model)
+  values ('lot_t_inv', 'L-T-INV', 'Fornecedor T', 'NTAG215');
+insert into app.card_units (id, lot_id, serial) values
+  ('u_t_inv_1', 'lot_t_inv', 'T-INV-1'),
+  ('u_t_inv_2', 'lot_t_inv', 'T-INV-2');
+SQL
+check 'o número de série é único dentro do lote' \
+  "$(psql "$URL" -tAq -c "insert into app.card_units (lot_id, serial) values ('lot_t_inv', 'T-INV-1')" 2>&1 | grep -c 'duplicate key value')" \
+  '1'
+check 'e repete-se noutro lote sem problema' \
+  "$(sql "with l as (insert into app.card_lots (reference, supplier, chip_model) values ('L-T-INV-2','F','NTAG213') returning id)
+          insert into app.card_units (lot_id, serial) select id, 'T-INV-1' from l returning serial")" \
+  'T-INV-1'
+
+# 14.3 O que esta migração existe para garantir: a atribuição única, pela base de dados.
+psql "$URL" -v ON_ERROR_STOP=1 -q -c "insert into app.card_assignments (id, unit_id, company_id, serial, lot_reference)
+  values ('as_t_inv_1', 'u_t_inv_1', 'co_t_inv_a', 'T-INV-1', 'L-T-INV')" >/dev/null
+check 'uma unidade não fica atribuída a duas organizações ao mesmo tempo' \
+  "$(psql "$URL" -tAq -c "insert into app.card_assignments (unit_id, company_id, serial, lot_reference)
+      values ('u_t_inv_1', 'co_t_inv_b', 'T-INV-1', 'L-T-INV')" 2>&1 | grep -c 'card_assignments_unit_ativa')" \
+  '1'
+psql "$URL" -v ON_ERROR_STOP=1 -q -c "update app.card_assignments set card_id = 'c_t_inv_a' where id = 'as_t_inv_1'" >/dev/null
+psql "$URL" -v ON_ERROR_STOP=1 -q -c "insert into app.card_assignments (id, unit_id, company_id, serial, lot_reference)
+  values ('as_t_inv_2', 'u_t_inv_2', 'co_t_inv_a', 'T-INV-2', 'L-T-INV')" >/dev/null
+check 'um cartão não carrega duas unidades físicas ao mesmo tempo' \
+  "$(psql "$URL" -tAq -c "update app.card_assignments set card_id = 'c_t_inv_a' where id = 'as_t_inv_2'" 2>&1 | grep -c 'card_assignments_card_ativo')" \
+  '1'
+# Fechada a atribuição, a mesma unidade volta a poder ser vendida — é o `where released_at is null`.
+psql "$URL" -v ON_ERROR_STOP=1 -q -c "update app.card_assignments set released_at = now(), card_id = null where id = 'as_t_inv_1'" >/dev/null
+check 'depois de devolvida, a unidade pode ser atribuída outra vez' \
+  "$(sql "insert into app.card_assignments (unit_id, company_id, serial, lot_reference)
+          values ('u_t_inv_1', 'co_t_inv_b', 'T-INV-1', 'L-T-INV') returning company_id")" \
+  'co_t_inv_b'
+
+# 14.4 Isolamento pela RLS, como o backend a usa.
+LOTES_CLIENTE="$(backend_sql "
+  begin;
+  select set_config('app.company_id', 'co_t_inv_a', true);
+  select count(*)::text from app.card_lots;
+  commit;" | tail -1)"
+check 'um cliente não lê os lotes da plataforma' "$LOTES_CLIENTE" '0'
+UNIDADES_CLIENTE="$(backend_sql "
+  begin;
+  select set_config('app.company_id', 'co_t_inv_a', true);
+  select count(*)::text from app.card_units;
+  commit;" | tail -1)"
+check 'nem as unidades, mesmo as que lhe foram vendidas' "$UNIDADES_CLIENTE" '0'
+# A atribuição fechada da T-INV-1 continua a ser história da Inv A; a aberta dessa mesma unidade é agora da
+# Inv B. A Inv A tem de ver a primeira e nunca a segunda.
+ATRIB_A="$(backend_sql "
+  begin;
+  select set_config('app.company_id', 'co_t_inv_a', true);
+  select coalesce(string_agg(serial, ',' order by serial), '-') from app.card_assignments where released_at is null;
+  commit;" | tail -1)"
+check 'mas lê as suas atribuições abertas' "$ATRIB_A" 'T-INV-2'
+ATRIB_A_HIST="$(backend_sql "
+  begin;
+  select set_config('app.company_id', 'co_t_inv_a', true);
+  select count(*)::text from app.card_assignments where released_at is not null;
+  commit;" | tail -1)"
+check 'e o seu histórico, que não desaparece ao devolver' "$ATRIB_A_HIST" '1'
+ATRIB_A_ALHEIAS="$(backend_sql "
+  begin;
+  select set_config('app.company_id', 'co_t_inv_a', true);
+  select count(*)::text from app.card_assignments where company_id <> 'co_t_inv_a';
+  commit;" | tail -1)"
+check 'e não lê nenhuma atribuição de outra organização' "$ATRIB_A_ALHEIAS" '0'
+# Criar atribuições é da plataforma: o cliente não se vende unidades a si próprio.
+# Sem ON_ERROR_STOP de propósito: aqui espera-se que o comando falhe, e com `pipefail` um psql que sai com
+# erro derrubava o próprio teste.
+backend_falha() { psql "$BACKEND_URL" -tAq -c "$1" 2>&1; }
+CLIENTE_INSERE="$(backend_falha "
+  begin;
+  select set_config('app.company_id', 'co_t_inv_a', true);
+  insert into app.card_assignments (unit_id, company_id, serial, lot_reference)
+    values ('u_t_inv_2', 'co_t_inv_a', 'T-INV-X', 'L-T-INV');
+  commit;" | grep -c 'row-level security' || true)"
+check 'o cliente não cria atribuições (RLS de insert)' "$CLIENTE_INSERE" '1'
+# E o operador lê tudo: é o registo da venda.
+ATRIB_PLATAFORMA="$(backend_sql "
+  begin;
+  select set_config('app.is_platform_admin', 'true', true);
+  select count(*)::text from app.card_assignments where lot_reference = 'L-T-INV';
+  commit;" | tail -1)"
+check 'o operador lê as atribuições das duas organizações' "$ATRIB_PLATAFORMA" '3'
+
+# 14.5 A armadilha da ordem outra vez: a secção 13 reaplicou a 0011, que reescreveu a lista sem as ações
+# do inventário. Reaplicar a 0012 por ordem repõe-nas.
+check 'reaplicar só a 0011 tirou inventory.lot_created da lista' "$(acao_na_lista inventory.lot_created)" 'f'
+run "$MIGRATIONS/0012_inventario_de_cartoes.sql" >/dev/null
+check 'reaplicar a 0012 repõe inventory.lot_created' "$(acao_na_lista inventory.lot_created)" 't'
+check 'e card.unit_linked também' "$(acao_na_lista card.unit_linked)" 't'
+check 'e company.services_changed, da 0011, continua lá' "$(acao_na_lista company.services_changed)" 't'
+
+# 14.6 NÃO DESTRUTIVA: `app.cards` e a vista pública ficaram como estavam.
+check 'app.cards.company_id continua obrigatório (fronteira de isolamento intacta)' \
+  "$(sql "select is_nullable from information_schema.columns where table_schema='app' and table_name='cards' and column_name='company_id'")" \
+  'NO'
+check 'public_cards continua igual depois da 0012' \
+  "$(sql "select pg_get_viewdef('app.public_cards', true) like '%c.status = ''active''%co.status = ''active''%'")" \
+  't'
+check 'um cartão sem unidade física continua a existir e a responder' \
+  "$(sql "select count(*) from app.cards c where c.id = 'c_t_inv_b' and not exists (select 1 from app.card_assignments a where a.card_id = c.id)")" \
+  '1'
+
+echo
+echo '15. Acesso delegado aos dados privados (migração 0013; T-BE-27)'
+# 15.1 A tabela, a função e o motivo obrigatório.
+check 'app.access_grants existe com RLS ativa' \
+  "$(sql "select relrowsecurity from pg_class where relnamespace = 'app'::regnamespace and relname = 'access_grants'")" \
+  't'
+check 'a função app.tem_delegacao existe e é stable' \
+  "$(sql "select provolatile from pg_proc where pronamespace = 'app'::regnamespace and proname = 'tem_delegacao'")" \
+  's'
+check 'a função não é security definer (corre com os privilégios de quem chama)' \
+  "$(sql "select prosecdef from pg_proc where pronamespace = 'app'::regnamespace and proname = 'tem_delegacao'")" \
+  'f'
+
+psql "$URL" -v ON_ERROR_STOP=1 -q <<'SQL' >/dev/null
+delete from app.access_grants where company_id = 'co_t_inv_a';
+delete from app.profiles where id = 'p_t_del';
+delete from app.users where id = '00000000-0000-0000-0000-0000000dde01';
+delete from auth.users where id = '00000000-0000-0000-0000-0000000dde01';
+insert into auth.users (id, email, raw_app_meta_data, email_confirmed_at)
+  values ('00000000-0000-0000-0000-0000000dde01', 'operador-del@exemplo.test',
+          '{"role":"platform_admin"}', now());
+insert into app.users (id, email, role, company_id, status, name)
+  values ('00000000-0000-0000-0000-0000000dde01', 'operador-del@exemplo.test', 'platform_admin', null, 'active', 'Operador Del');
+insert into app.profiles (id, company_id, display_name, slug)
+  values ('p_t_del', 'co_t_inv_a', 'Perfil Privado', 'perfil-privado-del');
+SQL
+check 'um motivo com menos de 10 caracteres é recusado pela base de dados' \
+  "$(psql "$URL" -tAq -c "insert into app.access_grants (company_id, grantee_id, grantee_email, reason, expires_at)
+      values ('co_t_inv_a', '00000000-0000-0000-0000-0000000dde01', 'operador-del@exemplo.test', 'suporte', now() + interval '1 hour')" 2>&1 | grep -c 'violates check constraint')" \
+  '1'
+
+# 15.2 O comportamento que muda: sem delegação, o operador deixa de ler os dados privados.
+SEM_DELEG="$(backend_sql "
+  begin;
+  select set_config('app.is_platform_admin', 'true', true);
+  select set_config('app.user_id', '00000000-0000-0000-0000-0000000dde01', true);
+  select count(*)::text from app.profiles where company_id = 'co_t_inv_a';
+  commit;" | tail -1)"
+check 'sem delegação, o operador não lê os perfis de um cliente' "$SEM_DELEG" '0'
+psql "$URL" -v ON_ERROR_STOP=1 -q -c "insert into app.access_grants
+    (id, company_id, grantee_id, grantee_email, created_by_email, reason, expires_at, created_by)
+  values ('ag_t_del_1', 'co_t_inv_a', '00000000-0000-0000-0000-0000000dde01',
+          'operador-del@exemplo.test', 'operador-del@exemplo.test',
+          'Investigar o perfil duplicado comunicado no pedido 412.', now() + interval '2 hours',
+          '00000000-0000-0000-0000-0000000dde01')" >/dev/null
+COM_DELEG="$(backend_sql "
+  begin;
+  select set_config('app.is_platform_admin', 'true', true);
+  select set_config('app.user_id', '00000000-0000-0000-0000-0000000dde01', true);
+  select count(*)::text from app.profiles where company_id = 'co_t_inv_a';
+  commit;" | tail -1)"
+check 'com delegação ativa, lê' "$COM_DELEG" '1'
+# Expirada e revogada não são delegações: é o que distingue isto de um acesso permanente.
+psql "$URL" -v ON_ERROR_STOP=1 -q -c "update app.access_grants set expires_at = now() - interval '1 minute' where id = 'ag_t_del_1'" >/dev/null
+EXPIRADA="$(backend_sql "
+  begin;
+  select set_config('app.is_platform_admin', 'true', true);
+  select set_config('app.user_id', '00000000-0000-0000-0000-0000000dde01', true);
+  select count(*)::text from app.profiles where company_id = 'co_t_inv_a';
+  commit;" | tail -1)"
+check 'uma delegação expirada não dá acesso' "$EXPIRADA" '0'
+psql "$URL" -v ON_ERROR_STOP=1 -q -c "update app.access_grants set expires_at = now() + interval '2 hours', revoked_at = now() where id = 'ag_t_del_1'" >/dev/null
+REVOGADA="$(backend_sql "
+  begin;
+  select set_config('app.is_platform_admin', 'true', true);
+  select set_config('app.user_id', '00000000-0000-0000-0000-0000000dde01', true);
+  select count(*)::text from app.profiles where company_id = 'co_t_inv_a';
+  commit;" | tail -1)"
+check 'uma delegação revogada também não' "$REVOGADA" '0'
+# E a delegação é de uma organização, não de todas.
+psql "$URL" -v ON_ERROR_STOP=1 -q -c "update app.access_grants set revoked_at = null where id = 'ag_t_del_1'" >/dev/null
+psql "$URL" -v ON_ERROR_STOP=1 -q <<'SQL' >/dev/null
+delete from app.profiles where id = 'p_t_del_b';
+insert into app.profiles (id, company_id, display_name, slug)
+  values ('p_t_del_b', 'co_t_inv_b', 'Perfil B', 'perfil-b-del');
+SQL
+AMBITO="$(backend_sql "
+  begin;
+  select set_config('app.is_platform_admin', 'true', true);
+  select set_config('app.user_id', '00000000-0000-0000-0000-0000000dde01', true);
+  select coalesce(string_agg(company_id, ','), '-') from app.profiles where id in ('p_t_del', 'p_t_del_b');
+  commit;" | tail -1)"
+check 'a delegação dá acesso só à organização indicada' "$AMBITO" 'co_t_inv_a'
+
+# A organização lê o email de quem acedeu a partir da própria delegação — sem isto, um `join app.users`
+# escondia-lhe o operador (ele não é da organização dela) e a delegação desaparecia da lista.
+EMAIL_VISTO="$(backend_sql "
+  begin;
+  select set_config('app.company_id', 'co_t_inv_a', true);
+  select coalesce(string_agg(grantee_email, ','), '-') from app.access_grants where company_id = 'co_t_inv_a';
+  commit;" | tail -1)"
+check 'a organização lê o email de quem lhe acedeu, sem ler a tabela de contas' "$EMAIL_VISTO" 'operador-del@exemplo.test'
+CONTAS_VISTAS="$(backend_sql "
+  begin;
+  select set_config('app.company_id', 'co_t_inv_a', true);
+  select count(*)::text from app.users where id = '00000000-0000-0000-0000-0000000dde01';
+  commit;" | tail -1)"
+check 'e continua a não ver a conta do operador (é por isso que o email está desnormalizado)' "$CONTAS_VISTAS" '0'
+
+# 15.3 O cliente continua a ler os seus dados como antes — a delegação não substituiu a regra normal.
+CLIENTE_PROPRIO="$(backend_sql "
+  begin;
+  select set_config('app.company_id', 'co_t_inv_a', true);
+  select count(*)::text from app.profiles where company_id = 'co_t_inv_a';
+  commit;" | tail -1)"
+check 'o cliente continua a ler os seus próprios perfis' "$CLIENTE_PROPRIO" '1'
+CLIENTE_ALHEIO="$(backend_sql "
+  begin;
+  select set_config('app.company_id', 'co_t_inv_a', true);
+  select count(*)::text from app.profiles where company_id = 'co_t_inv_b';
+  commit;" | tail -1)"
+check 'e não lê os de outra organização' "$CLIENTE_ALHEIO" '0'
+
+# 15.4 Dados de operação: o operador mantém o acesso (senão não há suporte nem faturação).
+OPERACAO="$(backend_sql "
+  begin;
+  select set_config('app.is_platform_admin', 'true', true);
+  select count(*)::text from app.cards where company_id in ('co_t_inv_a', 'co_t_inv_b');
+  commit;" | tail -1)"
+check 'o operador continua a ver os cartões vendidos (dados de operação)' "$OPERACAO" '2'
+
+# 15.5 Transparência: a organização vê as delegações sobre si, e o cliente não se concede acesso nenhum.
+VE_DELEGACAO="$(backend_sql "
+  begin;
+  select set_config('app.company_id', 'co_t_inv_a', true);
+  select count(*)::text from app.access_grants where company_id = 'co_t_inv_a';
+  commit;" | tail -1)"
+check 'o cliente vê as delegações sobre os seus dados' "$VE_DELEGACAO" '1'
+CLIENTE_CONCEDE="$(backend_falha "
+  begin;
+  select set_config('app.company_id', 'co_t_inv_a', true);
+  insert into app.access_grants (company_id, grantee_id, grantee_email, reason, expires_at)
+    values ('co_t_inv_a', '00000000-0000-0000-0000-0000000dde01', 'operador-del@exemplo.test',
+            'Motivo qualquer bastante longo.', now() + interval '1 hour');
+  commit;" | grep -c 'row-level security' || true)"
+check 'o cliente não concede delegações (RLS de escrita)' "$CLIENTE_CONCEDE" '1'
+
+# 15.6 Mutação de controlo: sem a função na política, o operador voltaria a ler tudo — é a política que decide.
+psql "$URL" -v ON_ERROR_STOP=1 -q <<'SQL' >/dev/null
+drop policy if exists profiles_rw on app.profiles;
+create policy profiles_rw on app.profiles for all to app_backend
+  using (current_setting('app.is_platform_admin', true) = 'true' or company_id = current_setting('app.company_id', true))
+  with check (current_setting('app.is_platform_admin', true) = 'true' or company_id = current_setting('app.company_id', true));
+SQL
+MUTACAO="$(backend_sql "
+  begin;
+  select set_config('app.is_platform_admin', 'true', true);
+  select count(*)::text from app.profiles where company_id = 'co_t_inv_b';
+  commit;" | tail -1)"
+check 'mutação: com a política antiga o operador lê tudo (é esta política que decide)' "$MUTACAO" '1'
+run "$MIGRATIONS/0013_acesso_delegado.sql" >/dev/null
+DEPOIS="$(backend_sql "
+  begin;
+  select set_config('app.is_platform_admin', 'true', true);
+  select count(*)::text from app.profiles where company_id = 'co_t_inv_b';
+  commit;" | tail -1)"
+check 'e a 0013 repõe o acesso delegado' "$DEPOIS" '0'
+
+# 15.7 Lista fechada e vista pública: as ações novas entram, e nada do que estava foi tocado.
+check 'access.granted está na lista' "$(acao_na_lista access.granted)" 't'
+check 'access.revoked também' "$(acao_na_lista access.revoked)" 't'
+check 'e inventory.unit_assigned, da 0012, continua lá' "$(acao_na_lista inventory.unit_assigned)" 't'
+check 'public_profiles continua a expor só os campos públicos' \
+  "$(sql "select string_agg(column_name, ',' order by column_name) from information_schema.columns
+          where table_schema = 'app' and table_name = 'public_profiles'")" \
+  'bio,company,contacts,display_name,photo_url,profile_id,slug,social_links,theme,title'
+# A página pública não depende da delegação: a vista corre com os privilégios do dono.
+check 'a vista pública não é afetada pela nova política (security_invoker desligado)' \
+  "$(sql "select coalesce((select option_value from pg_options_to_table(c.reloptions) where option_name = 'security_invoker'), 'off')
+          from pg_class c where c.relnamespace = 'app'::regnamespace and c.relname = 'public_profiles'")" \
+  'off'
+
+psql "$URL" -v ON_ERROR_STOP=1 -q <<'SQL' >/dev/null
+delete from app.access_grants where company_id in ('co_t_inv_a', 'co_t_inv_b');
+delete from app.profiles where id in ('p_t_del', 'p_t_del_b');
+delete from app.users where id = '00000000-0000-0000-0000-0000000dde01';
+delete from auth.users where id = '00000000-0000-0000-0000-0000000dde01';
+delete from app.card_assignments where lot_reference like 'L-T-INV%';
+delete from app.card_units where lot_id in (select id from app.card_lots where reference like 'L-T-INV%');
+delete from app.card_lots where reference like 'L-T-INV%';
+delete from app.cards where id in ('c_t_inv_a', 'c_t_inv_b');
+delete from app.companies where id in ('co_t_inv_a', 'co_t_inv_b');
+SQL
+
+echo
 if [ "$FAIL" -eq 0 ]; then
   echo 'Todas as verificações passaram.'
 else

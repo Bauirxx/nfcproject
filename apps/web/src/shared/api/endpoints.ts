@@ -37,6 +37,25 @@ export const endpoints = {
     one: (cardId: string) => `/api/cards/${id(cardId)}`,
     action: (cardId: string, action: CardAction) => `/api/cards/${id(cardId)}/${action}`,
     history: (cardId: string) => `/api/cards/${id(cardId)}/history`,
+    /** Passaporte do cartão: lote, número de série e histórico de atribuições (T-BE-26). */
+    passport: (cardId: string) => `/api/cards/${id(cardId)}/passport`,
+    unit: (cardId: string) => `/api/cards/${id(cardId)}/unit`,
+    unitUnlink: (cardId: string) => `/api/cards/${id(cardId)}/unit/unlink`,
+  },
+  /** Inventário de cartões físicos (T-BE-26). Lotes e unidades são da plataforma. */
+  inventory: {
+    lots: '/api/card-lots',
+    lot: (lotId: string) => `/api/card-lots/${id(lotId)}`,
+    lotUnits: (lotId: string) => `/api/card-lots/${id(lotId)}/units`,
+    unitAssign: (unitId: string) => `/api/card-units/${id(unitId)}/assign`,
+    unitRelease: (unitId: string) => `/api/card-units/${id(unitId)}/release`,
+    /** O que a organização vê do inventário: as unidades que lhe pertencem. */
+    assignments: '/api/card-assignments',
+  },
+  /** Acesso delegado aos dados privados de uma organização (T-BE-27). */
+  access: {
+    grants: '/api/access-grants',
+    revoke: (grantId: string) => `/api/access-grants/${id(grantId)}/revoke`,
   },
   profiles: {
     list: '/api/profiles',

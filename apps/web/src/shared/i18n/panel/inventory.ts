@@ -1,0 +1,92 @@
+export const inventoryTexts = {
+  title: 'Inventário',
+  description: 'Lotes comprados, unidades físicas e a quem foram atribuídas.',
+  empty: {
+    title: 'Ainda não há lotes registados',
+    description: 'Registe o lote que comprou e as séries das unidades. Só depois é que se atribuem a clientes.',
+  },
+  columns: {
+    reference: 'Lote',
+    supplier: 'Fornecedor',
+    chipModel: 'Chip',
+    received: 'Recebido',
+    units: 'Unidades',
+    serial: 'Número de série',
+    status: 'Estado',
+    company: 'Cliente',
+    actions: 'Ações',
+  },
+  /** Estado da unidade física — não confundir com o estado do cartão lógico. */
+  unitStatus: {
+    stock: 'Em armazém',
+    assigned: 'Atribuída',
+    returned: 'Devolvida',
+    damaged: 'Danificada',
+    retired: 'Abatida',
+  },
+  counts: {
+    stock: 'em armazém',
+    assigned: 'atribuídas',
+    total: 'no total',
+  },
+  create: {
+    button: 'Registar lote',
+    title: 'Registar um lote',
+    reference: 'Referência do lote',
+    referenceHint: 'A sua referência interna, por exemplo L-2026-001.',
+    supplier: 'Fornecedor',
+    chipModel: 'Modelo do chip',
+    chipModelHint: 'Por exemplo NTAG213, NTAG215 ou NTAG216.',
+    receivedAt: 'Data de receção',
+    notes: 'Notas',
+    serials: 'Números de série',
+    serialsHint: 'Um por linha. Pode deixar vazio e acrescentar depois. No máximo 500 de cada vez.',
+    submit: 'Registar lote',
+    created: 'Lote registado.',
+  },
+  units: {
+    title: 'Unidades do lote',
+    addButton: 'Acrescentar séries',
+    added: 'Séries acrescentadas.',
+    none: 'Este lote ainda não tem unidades registadas.',
+    assign: 'Atribuir',
+    release: 'Receber de volta',
+    assigned: 'Unidade atribuída ao cliente.',
+    released: 'Unidade recebida de volta.',
+    duplicatesIgnored: 'As séries repetidas dentro do lote foram ignoradas.',
+  },
+  assign: {
+    title: 'Atribuir esta unidade a um cliente',
+    description:
+      'A unidade passa a pertencer ao cliente, que depois a liga a um dos cartões dele. Uma unidade só pode estar atribuída a um cliente de cada vez.',
+    company: 'Cliente',
+    placeholder: 'Escolha o cliente',
+    note: 'Nota',
+    submit: 'Atribuir',
+  },
+  release: {
+    title: 'Receber esta unidade de volta?',
+    description:
+      'A atribuição fecha e fica no histórico. Os dados do cliente não são tocados — o cartão lógico dele continua como está.',
+    status: 'Destino',
+    confirm: 'Receber de volta',
+  },
+};
+
+/** Passaporte do cartão, no painel do cliente. */
+export const passportTexts = {
+  title: 'Cartão físico',
+  description: 'De onde veio o plástico e por onde andou.',
+  none: 'Este cartão ainda não tem nenhum cartão físico associado.',
+  serial: 'Número de série',
+  lot: 'Lote',
+  since: 'Atribuído em',
+  history: 'Histórico',
+  released: 'Devolvido em',
+  link: 'Ligar um cartão físico',
+  linkDescription: 'Escolha uma das unidades que a plataforma lhe atribuiu.',
+  linked: 'Cartão físico ligado.',
+  unlink: 'Desligar',
+  unlinked: 'Cartão físico desligado.',
+  noneAvailable: 'Não tem unidades disponíveis para ligar.',
+};

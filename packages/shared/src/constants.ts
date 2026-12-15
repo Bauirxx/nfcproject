@@ -22,6 +22,13 @@ export type Service = (typeof SERVICES)[number];
 export const CARD_STATUSES = ['active', 'inactive', 'lost', 'blocked'] as const;
 export type CardStatus = (typeof CARD_STATUSES)[number];
 
+/**
+ * Estado de uma unidade física no inventário (T-BE-26). Não confundir com o estado do **cartão lógico**
+ * (`CARD_STATUSES`): um é o plástico no armazém, o outro é o que a página pública responde.
+ */
+export const CARD_UNIT_STATUSES = ['stock', 'assigned', 'returned', 'damaged', 'retired'] as const;
+export type CardUnitStatus = (typeof CARD_UNIT_STATUSES)[number];
+
 export const CARD_ACTIONS = ['activate', 'deactivate', 'lost', 'block'] as const;
 export type CardAction = (typeof CARD_ACTIONS)[number];
 
@@ -139,6 +146,14 @@ export const AUDIT_ACTIONS = [
   'card.deactivated',
   'card.lost',
   'card.blocked',
+  'card.unit_linked',
+  'card.unit_unlinked',
+  'inventory.lot_created',
+  'inventory.units_added',
+  'inventory.unit_assigned',
+  'inventory.unit_released',
+  'access.granted',
+  'access.revoked',
   'profile.created',
   'profile.updated',
   'contact.sent',

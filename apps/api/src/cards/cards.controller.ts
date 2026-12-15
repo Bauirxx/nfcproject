@@ -3,7 +3,6 @@ import {
   Body,
   ConflictException,
   Controller,
-  ForbiddenException,
   Get,
   HttpCode,
   Inject,
@@ -24,18 +23,22 @@ import {
 import {
   cardCreateRequestSchema,
   cardListQuerySchema,
+  cardUnitLinkRequestSchema,
   cardUpdateRequestSchema,
   type Card,
+  type CardAssignment,
   type CardCreateRequest,
   type CardHistory,
   type CardPage,
+  type CardPassport,
+  type CardUnitLinkRequest,
   type CardUpdateRequest,
 } from '@nfc-business/shared/schemas';
 import { buildCardUrl } from '@nfc-business/shared/links';
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service';
 import { likePattern } from '../audit/audit.controller';
-import { auditActorOf, dbContextOf, requirePermission } from '../common/access';
+import { auditActorOf, dbContextOf, requireCompany, requirePermission } from '../common/access';
 import type { AuthedRequest } from '../common/auth.guard';
 import type { SessionUser } from '../common/session-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
@@ -79,6 +82,35 @@ const SELECT = `select c.id, c.label, c.token, c.status, c.profile_id, p.display
   c.history, c.created_at, c.updated_at
   from app.cards c left join app.profiles p on p.id = c.profile_id`;
 
+/** Atribuição de uma unidade física à organização (T-BE-26). O `card_label` vem do cartão, se já estiver ligada. */
+export interface AssignmentRow {
+  id: string;
+  serial: string;
+  lot_reference: string;
+  card_id: string | null;
+  card_label: string | null;
+  assigned_at: Date;
+  released_at: Date | null;
+  note: string | null;
+}
+
+export const ASSIGNMENT_SELECT = `select a.id, a.serial, a.lot_reference, a.card_id, k.label as card_label,
+  a.assigned_at, a.released_at, a.note
+  from app.card_assignments a left join app.cards k on k.id = a.card_id`;
+
+export function toAssignment(row: AssignmentRow): CardAssignment {
+  return {
+    id: row.id,
+    serial: row.serial,
+    lotReference: row.lot_reference,
+    cardId: row.card_id,
+    cardLabel: row.card_label,
+    assignedAt: row.assigned_at.toISOString(),
+    releasedAt: row.released_at ? row.released_at.toISOString() : null,
+    note: row.note,
+  };
+}
+
 /** Token público de 128 bits aleatórios em base64url (22 caracteres), nunca sequencial (regra 4). */
 export function newCardToken(): string {
   return randomBytes(16).toString('base64url');
@@ -107,12 +139,6 @@ function historyEntry(action: CardHistoryAction, actor: SessionUser) {
     actorName: actor.name || actor.email,
     createdAt: new Date().toISOString(),
   };
-}
-
-/** A empresa vem sempre da sessão (regra 2); sem empresa (platform_admin) não há cartões a gerir. */
-function requireCompany(user: SessionUser): string {
-  if (!user.companyId) throw new ForbiddenException({ error: { code: 'forbidden' } });
-  return user.companyId;
 }
 
 const notFound = () => new NotFoundException({ error: { code: 'not_found' } });
@@ -260,6 +286,114 @@ export class CardsController {
     // Do mais recente para o mais antigo; empates pela ordem inversa de registo.
     const items = [...entries].reverse().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return { items };
+  }
+
+  /**
+   * Passaporte do cartão (T-BE-26): de onde veio o plástico e por onde andou. Lê só
+   * `app.card_assignments`, que é a parte do inventário que pertence à organização — as tabelas de lotes e
+   * unidades são da plataforma e a RLS não as devolve aqui, nem é preciso que devolva.
+   *
+   * `unit` nulo é uma resposta válida: é o caso dos cartões criados antes de existir inventário, e dos que
+   * ainda não têm plástico. Dizer isso é melhor do que falhar.
+   */
+  @Get(':id/passport')
+  async passport(@Param('id') id: string, @Req() req: AuthedRequest): Promise<CardPassport> {
+    const user = requirePermission(req, 'cards.view');
+    const companyId = requireCompany(user);
+    return this.database.withContext(dbContextOf(user), async (db) => {
+      const card = await this.findOr404(db, companyId, id);
+      const rows = await db.query<AssignmentRow>(
+        `${ASSIGNMENT_SELECT} where a.company_id = $1 and a.card_id = $2 order by a.assigned_at desc, a.id`,
+        [companyId, id],
+      );
+      const history = rows.rows.map(toAssignment);
+      const active = history.find((entry) => entry.releasedAt === null) ?? null;
+      return {
+        cardId: card.id,
+        cardLabel: card.label,
+        unit: active ? { serial: active.serial, lotReference: active.lotReference, assignedAt: active.assignedAt } : null,
+        history,
+      };
+    });
+  }
+
+  /**
+   * Liga uma unidade física já atribuída à organização a um dos seus cartões. É o segundo ato do modelo de
+   * duas fases (ADR-0035): a plataforma vende a unidade à organização, e é a organização que decide que
+   * cartão ela carrega. Um cartão tem no máximo uma unidade ativa — garantido por índice único parcial.
+   */
+  @HttpCode(200)
+  @Post(':id/unit')
+  async linkUnit(
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(cardUnitLinkRequestSchema)) body: CardUnitLinkRequest,
+    @Req() req: AuthedRequest,
+  ): Promise<CardAssignment> {
+    const user = requirePermission(req, 'cards.manage');
+    const companyId = requireCompany(user);
+    const assignment = await this.database.withContext(dbContextOf(user), async (db) => {
+      await this.findOr404(db, companyId, id);
+      const current = await this.assignmentOr404(db, companyId, body.assignmentId);
+      if (current.releasedAt !== null) throw new ConflictException({ error: { code: 'assignment_closed' } });
+      if (current.cardId !== null && current.cardId !== id) {
+        throw new ConflictException({ error: { code: 'unit_already_linked' } });
+      }
+      // Se o cartão já tiver outra unidade ativa, é o índice único parcial que recusa — não um `select`
+      // anterior, que duas chamadas simultâneas furavam.
+      const livre = await db.query(
+        `select 1 from app.card_assignments
+          where company_id = $1 and card_id = $2 and released_at is null and id <> $3`,
+        [companyId, id, body.assignmentId],
+      );
+      if (livre.rows.length > 0) throw new ConflictException({ error: { code: 'card_already_has_unit' } });
+      await db.query(
+        'update app.card_assignments set card_id = $3 where id = $1 and company_id = $2 and released_at is null',
+        [body.assignmentId, companyId, id],
+      );
+      return this.assignmentOr404(db, companyId, body.assignmentId);
+    });
+    await this.audit.record({
+      action: 'card.unit_linked',
+      actor: auditActorOf(user),
+      target: assignment.serial,
+      metadata: { card: assignment.cardLabel ?? id },
+    });
+    return assignment;
+  }
+
+  /** Desliga a unidade do cartão, mantendo-a atribuída à organização (o plástico continua a ser dela). */
+  @HttpCode(200)
+  @Post(':id/unit/unlink')
+  async unlinkUnit(@Param('id') id: string, @Req() req: AuthedRequest): Promise<CardAssignment> {
+    const user = requirePermission(req, 'cards.manage');
+    const companyId = requireCompany(user);
+    const assignment = await this.database.withContext(dbContextOf(user), async (db) => {
+      await this.findOr404(db, companyId, id);
+      const rows = await db.query<{ id: string }>(
+        `select id from app.card_assignments
+          where company_id = $1 and card_id = $2 and released_at is null`,
+        [companyId, id],
+      );
+      const assignmentId = rows.rows[0]?.id;
+      if (assignmentId === undefined) throw new NotFoundException({ error: { code: 'not_found' } });
+      await db.query('update app.card_assignments set card_id = null where id = $1 and company_id = $2', [
+        assignmentId,
+        companyId,
+      ]);
+      return this.assignmentOr404(db, companyId, assignmentId);
+    });
+    await this.audit.record({ action: 'card.unit_unlinked', actor: auditActorOf(user), target: assignment.serial });
+    return assignment;
+  }
+
+  private async assignmentOr404(db: Queryable, companyId: string, id: string): Promise<CardAssignment> {
+    const result = await db.query<AssignmentRow>(`${ASSIGNMENT_SELECT} where a.company_id = $1 and a.id = $2`, [
+      companyId,
+      id,
+    ]);
+    const row = result.rows[0];
+    if (!row) throw new NotFoundException({ error: { code: 'not_found' } });
+    return toAssignment(row);
   }
 
   /** Transições fechadas (`CARD_TRANSITIONS`); `blocked` é terminal; não se ativa um cartão sem perfil. */

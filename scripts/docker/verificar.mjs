@@ -798,6 +798,167 @@ try {
   igual((completa.dados?.services ?? []).length, 5, 'com os cinco serviços por omissão');
   const contaCompleta = await contaPorEmail(`admin.completa.${SUFIXO}@exemplo.test`);
   if (contaCompleta) criadas.push(contaCompleta.id);
+
+  // ------------------------------------------------------------------------------------------------
+  secao('11. Inventário de cartões físicos (T-BE-26)');
+
+  // O lote e as unidades são da plataforma. O cliente não lhes toca, nem aos que lhe foram vendidos.
+  const referenciaLote = `L-VER-${SUFIXO}`;
+  const lote = await plataforma.pedir('/api/card-lots', {
+    metodo: 'POST',
+    corpo: {
+      reference: referenciaLote,
+      supplier: 'Fornecedor de verificação',
+      chipModel: 'NTAG215',
+      serials: [`VER-${SUFIXO}-1`, `VER-${SUFIXO}-2`, `VER-${SUFIXO}-1`],
+    },
+  });
+  igual(lote.status, 201, 'o operador regista um lote com as séries do fornecedor');
+  igual(lote.dados?.unitsTotal, 2, 'e as séries repetidas no mesmo pedido entram uma só vez');
+  igual(lote.dados?.unitsInStock, 2, 'as unidades nascem em armazém, sem dono');
+  const idLote = lote.dados?.id;
+  const unidades = lote.dados?.units ?? [];
+  if (!idLote || unidades.length < 2) throw new Error('o lote de verificação não foi criado com unidades');
+
+  igual((await editor.pedir('/api/card-lots')).status, 403, 'um cliente não vê os lotes da plataforma');
+  igual((await editor.pedir(`/api/card-lots/${idLote}`)).status, 403, 'nem o lote de onde vieram os cartões dele');
+
+  const repetido = await plataforma.pedir('/api/card-lots', {
+    metodo: 'POST',
+    corpo: { reference: referenciaLote, supplier: 'Outro', chipModel: 'NTAG213' },
+  });
+  igual(repetido.status, 409, 'a referência do lote não se repete');
+
+  // Primeiro ato: a venda. A unidade passa a ser da organização, ainda sem cartão nenhum.
+  const atribuida = await plataforma.pedir(`/api/card-units/${unidades[0].id}/assign`, {
+    metodo: 'POST',
+    corpo: { companyId: empresaA, note: 'Venda de verificação' },
+  });
+  igual(atribuida.status, 200, 'o operador atribui uma unidade a um cliente');
+  igual(atribuida.dados?.status, 'assigned', 'e a unidade fica atribuída');
+  const duasVezes = await plataforma.pedir(`/api/card-units/${unidades[0].id}/assign`, {
+    metodo: 'POST',
+    corpo: { companyId: empresaB },
+  });
+  igual(duasVezes.status, 409, 'a mesma unidade não vai para duas organizações');
+
+  // O que o cliente vê do inventário: as suas unidades, e nada da plataforma.
+  const minhas = await editor.pedir('/api/card-assignments');
+  igual(minhas.status, 200, 'o cliente vê as unidades que lhe foram atribuídas');
+  igual((minhas.dados?.items ?? []).length, 1, 'só as dele');
+  const atribuicao = (minhas.dados?.items ?? [])[0];
+  igual(atribuicao?.serial, `VER-${SUFIXO}-1`, 'com o número de série que está escrito no plástico');
+  certo(!JSON.stringify(minhas.dados).includes(idLote), 'e sem nenhum id do inventário da plataforma');
+
+  // Segundo ato: é o cliente que decide que cartão dele carrega aquele plástico.
+  const semPlastico = await editor.pedir(`/api/cards/${cartao.id}/passport`);
+  igual(semPlastico.status, 200, 'um cartão sem plástico associado responde na mesma');
+  igual(semPlastico.dados?.unit, null, 'e di-lo com `unit` a nulo, em vez de falhar');
+
+  const ligado = await editor.pedir(`/api/cards/${cartao.id}/unit`, {
+    metodo: 'POST',
+    corpo: { assignmentId: atribuicao?.id },
+  });
+  igual(ligado.status, 200, 'o cliente liga a unidade a um cartão seu');
+  const passaporte = await editor.pedir(`/api/cards/${cartao.id}/passport`);
+  igual(passaporte.dados?.unit?.serial, `VER-${SUFIXO}-1`, 'e o passaporte passa a mostrar o plástico');
+  igual(passaporte.dados?.unit?.lotReference, referenciaLote, 'com o lote de onde veio');
+
+  // O operador não precisa de entrar nos dados do cliente para gerir o inventário.
+  igual((await plataforma.pedir('/api/cards')).status, 403, 'o operador não lista os cartões lógicos de ninguém');
+
+  // Devolução: fecha a atribuição, e não toca nos dados do cliente.
+  const devolvida = await plataforma.pedir(`/api/card-units/${unidades[0].id}/release`, {
+    metodo: 'POST',
+    corpo: { status: 'returned' },
+  });
+  igual(devolvida.status, 200, 'o operador recebe a unidade de volta');
+  igual(devolvida.dados?.status, 'returned', 'e ela volta ao armazém');
+  igual((await editor.pedir(`/api/cards/${cartao.id}`)).status, 200, 'o cartão lógico do cliente continua lá');
+  igual(
+    (await editor.pedir(`/api/cards/${cartao.id}/passport`)).dados?.unit,
+    null,
+    'e o passaporte volta a dizer que não tem plástico',
+  );
+
+  const auditoriaInventario = await plataforma.pedir('/api/audit?action=inventory.unit_assigned&pageSize=5');
+  igual(
+    (auditoriaInventario.dados?.items ?? [])[0]?.action,
+    'inventory.unit_assigned',
+    'a atribuição fica na auditoria, com ação própria (regra 11)',
+  );
+
+  // ------------------------------------------------------------------------------------------------
+  secao('12. Acesso delegado aos dados privados (T-BE-27)');
+
+  // Conceder é do operador; o motivo é obrigatório e tem de dizer alguma coisa.
+  const semMotivo = await plataforma.pedir('/api/access-grants', {
+    metodo: 'POST',
+    corpo: { companyId: empresaA, reason: 'suporte', hours: 24 },
+  });
+  igual(semMotivo.status, 422, 'uma delegação sem motivo escrito é recusada');
+  const demorada = await plataforma.pedir('/api/access-grants', {
+    metodo: 'POST',
+    corpo: { companyId: empresaA, reason: 'Investigar o perfil duplicado comunicado pelo cliente.', hours: 169 },
+  });
+  igual(demorada.status, 422, 'e mais de 7 dias também');
+
+  // A delegação é sobre a empresa B de propósito: o administrador dela já tem sessão desde a secção 4, e
+  // o limite de 5 tentativas de login por minuto por IP (regra 1) não dá para abrir outra.
+  const MOTIVO = 'Investigar o perfil duplicado comunicado pelo cliente.';
+  const delegacao = await plataforma.pedir('/api/access-grants', {
+    metodo: 'POST',
+    corpo: { companyId: empresaB, reason: MOTIVO, hours: 2 },
+  });
+  igual(delegacao.status, 201, 'o operador concede acesso com motivo e prazo');
+  igual(delegacao.dados?.active, true, 'a delegação nasce ativa');
+  certo(typeof delegacao.dados?.expiresAt === 'string', 'e com data de fim');
+
+  // A transparência é o ponto: a organização vê quem acedeu aos dados dela, e com que motivo.
+  igual((await editor.pedir('/api/access-grants')).status, 403, 'o company_editor não presta contas pela organização');
+  const listaDoCliente = await regresso.pedir('/api/access-grants');
+  igual(listaDoCliente.status, 200, 'o administrador da organização vê as delegações sobre os dados dela');
+  igual((listaDoCliente.dados?.items ?? []).length, 1, 'exatamente a que foi concedida');
+  igual((listaDoCliente.dados?.items ?? [])[0]?.reason, MOTIVO, 'com o motivo que o operador escreveu');
+  igual((listaDoCliente.dados?.items ?? [])[0]?.companyId, empresaB, 'e só as da sua própria organização');
+
+  // Conceder e revogar continuam a ser do operador: o cliente não se concede acesso a si próprio.
+  const autoDelegacao = await regresso.pedir('/api/access-grants', {
+    metodo: 'POST',
+    corpo: { companyId: empresaB, reason: 'Quero aceder aos meus próprios dados privados.', hours: 1 },
+  });
+  igual(autoDelegacao.status, 403, 'o cliente não concede delegações');
+  igual(
+    (await regresso.pedir(`/api/access-grants/${delegacao.dados?.id}/revoke`, { metodo: 'POST' })).status,
+    403,
+    'nem as revoga pela API (passa pelo operador, que fica com o registo)',
+  );
+
+  const revogada = await plataforma.pedir(`/api/access-grants/${delegacao.dados?.id}/revoke`, { metodo: 'POST' });
+  igual(revogada.status, 200, 'o operador revoga a delegação');
+  igual(revogada.dados?.active, false, 'e ela deixa de estar ativa');
+  certo(revogada.dados?.revokedAt !== null, 'ficando com a data da revogação');
+  igual(
+    (await plataforma.pedir(`/api/access-grants/${delegacao.dados?.id}/revoke`, { metodo: 'POST' })).dados?.revokedAt,
+    revogada.dados?.revokedAt,
+    'revogar duas vezes não muda a primeira revogação',
+  );
+
+  const auditoriaAcesso = await plataforma.pedir('/api/audit?action=access.granted&pageSize=5');
+  igual(
+    (auditoriaAcesso.dados?.items ?? [])[0]?.action,
+    'access.granted',
+    'a concessão fica na auditoria, com ação própria (regra 11)',
+  );
+  igual(
+    (await plataforma.pedir('/api/audit?action=access.revoked&pageSize=5')).dados?.items?.[0]?.action,
+    'access.revoked',
+    'e a revogação também',
+  );
+
+  // Os dados privados do cliente continuam a ser dele: nem o operador nem a delegação mudam os endpoints.
+  igual((await plataforma.pedir('/api/profiles')).status, 403, 'o operador não lista perfis, com ou sem delegação');
+  igual((await regresso.pedir('/api/profiles')).status, 200, 'e o cliente continua a ver os seus');
 } catch (erro) {
   if (erro instanceof LimiteAtingido) {
     await limpar();

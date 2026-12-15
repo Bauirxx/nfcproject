@@ -27,7 +27,7 @@ import { isHexColor, isSlug } from '@nfc-business/shared/validators';
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service';
 import { likePattern } from '../audit/audit.controller';
-import { auditActorOf, dbContextOf, requirePermission } from '../common/access';
+import { auditActorOf, dbContextOf, requireCompany, requirePermission } from '../common/access';
 import type { AuthedRequest } from '../common/auth.guard';
 import type { SessionUser } from '../common/session-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
@@ -118,11 +118,6 @@ export function slugBase(displayName: string): string {
 const emptyToNull = (value: string | null | undefined) => (value === '' ? null : value);
 const notFound = () => new NotFoundException({ error: { code: 'not_found' } });
 const forbidden = () => new ForbiddenException({ error: { code: 'forbidden' } });
-
-function requireCompany(user: SessionUser): string {
-  if (!user.companyId) throw forbidden();
-  return user.companyId;
-}
 
 /** Só o dono vê os seus perfis (P-04); administradores e editores vêem os da empresa. */
 function ownerFilter(user: SessionUser): string | null {

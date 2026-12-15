@@ -4,22 +4,35 @@ import { ArrowLeft, Copy } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { usePermission } from '@/app/session';
+import { Alert } from '@/shared/components/ui/alert';
 import { Button } from '@/shared/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/components/ui/card';
 import { ConfirmDialog } from '@/shared/components/ui/confirm-dialog';
 import { ErrorState } from '@/shared/components/ui/error-state';
 import { Input } from '@/shared/components/ui/input';
 import { QrCode } from '@/shared/components/ui/qr-code';
-import { Select } from '@/shared/components/ui/select';
+import { Select, SelectField } from '@/shared/components/ui/select';
 import { Spinner } from '@/shared/components/ui/spinner';
 import { toast } from '@/shared/components/ui/toast-store';
+import { errorMessage } from '@/shared/i18n/errors';
 import { formatDateTime } from '@/shared/i18n/format';
 import { cardHistoryLabels, cardTexts } from '@/shared/i18n/panel/cards';
 import { commonTexts } from '@/shared/i18n/panel/common';
+import { passportTexts } from '@/shared/i18n/panel/inventory';
 import { useDocumentTitle } from '@/shared/hooks/use-document-title';
 import { CardStatusBadge } from './card-status-badge';
 import { downloadQrPng, downloadQrSvg } from './qr-download';
-import { useCardAction, useCardHistoryQuery, useCardQuery, useProfileOptionsQuery, useUpdateCard } from './queries';
+import {
+  useCardAction,
+  useCardAssignmentsQuery,
+  useCardHistoryQuery,
+  useCardPassportQuery,
+  useCardQuery,
+  useLinkCardUnit,
+  useProfileOptionsQuery,
+  useUnlinkCardUnit,
+  useUpdateCard,
+} from './queries';
 
 type ConfirmableAction = 'deactivate' | 'lost' | 'block';
 
@@ -165,6 +178,8 @@ export function CardDetailPage() {
         </CardContent>
       </Card>
 
+      <CardPassportSection cardId={data.id} />
+
       {pending ? (
         <ConfirmDialog
           open
@@ -178,6 +193,129 @@ export function CardDetailPage() {
         />
       ) : null}
     </section>
+  );
+}
+
+/**
+ * Passaporte do cartão físico (T-BE-26): número de série, lote e histórico de atribuições. Fica vazio nos
+ * cartões gravados antes do inventário existir — dizê-lo é melhor do que esconder a secção, porque é
+ * precisamente nesses que o utilizador vai procurar de onde veio o plástico.
+ */
+function CardPassportSection({ cardId }: { cardId: string }) {
+  const canManage = usePermission('cards.manage');
+  const passport = useCardPassportQuery(cardId);
+  const assignments = useCardAssignmentsQuery();
+  const link = useLinkCardUnit(cardId);
+  const unlink = useUnlinkCardUnit(cardId);
+  const [choice, setChoice] = useState('');
+
+  // Só se oferece o que está mesmo livre: atribuições ativas e ainda sem cartão lógico.
+  const available = (assignments.data?.items ?? []).filter(
+    (assignment) => assignment.releasedAt === null && assignment.cardId === null,
+  );
+
+  return (
+    <Card className="mt-6">
+      <CardHeader>
+        <CardTitle>{passportTexts.title}</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <p className="text-sm text-muted-foreground">{passportTexts.description}</p>
+
+        {passport.isPending ? (
+          <Spinner className="size-5" label={commonTexts.states.loading} />
+        ) : passport.isError ? (
+          <ErrorState error={passport.error} onRetry={() => void passport.refetch()} />
+        ) : (
+          <>
+            {link.isError ? <Alert variant="error">{errorMessage(link.error)}</Alert> : null}
+            {unlink.isError ? <Alert variant="error">{errorMessage(unlink.error)}</Alert> : null}
+
+            {passport.data.unit ? (
+              <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_1fr]">
+                <dt className="text-muted-foreground">{passportTexts.serial}</dt>
+                <dd className="font-mono">{passport.data.unit.serial}</dd>
+                <dt className="text-muted-foreground">{passportTexts.lot}</dt>
+                <dd>{passport.data.unit.lotReference}</dd>
+                <dt className="text-muted-foreground">{passportTexts.since}</dt>
+                <dd>{formatDateTime(passport.data.unit.assignedAt)}</dd>
+              </dl>
+            ) : (
+              <p className="text-sm text-muted-foreground">{passportTexts.none}</p>
+            )}
+
+            {canManage ? (
+              passport.data.unit ? (
+                <div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={unlink.isPending}
+                    onClick={() => unlink.mutate(undefined, { onSuccess: () => toast.success(passportTexts.unlinked) })}
+                  >
+                    {unlink.isPending ? <Spinner className="size-4" /> : null}
+                    {passportTexts.unlink}
+                  </Button>
+                </div>
+              ) : available.length === 0 ? (
+                <p className="text-sm text-muted-foreground">{passportTexts.noneAvailable}</p>
+              ) : (
+                <div className="flex flex-wrap items-end gap-3">
+                  <div className="min-w-56">
+                    <SelectField
+                      label={passportTexts.link}
+                      description={passportTexts.linkDescription}
+                      hideOptional
+                      value={choice}
+                      onChange={(event) => setChoice(event.target.value)}
+                    >
+                      <option value="">{passportTexts.link}</option>
+                      {available.map((assignment) => (
+                        <option key={assignment.id} value={assignment.id}>
+                          {`${assignment.serial} · ${assignment.lotReference}`}
+                        </option>
+                      ))}
+                    </SelectField>
+                  </div>
+                  <Button
+                    size="sm"
+                    disabled={choice === '' || link.isPending}
+                    onClick={() =>
+                      link.mutate(choice, {
+                        onSuccess: () => {
+                          toast.success(passportTexts.linked);
+                          setChoice('');
+                        },
+                      })
+                    }
+                  >
+                    {link.isPending ? <Spinner className="size-4" /> : null}
+                    {passportTexts.link}
+                  </Button>
+                </div>
+              )
+            ) : null}
+
+            {passport.data.history.length > 0 ? (
+              <div>
+                <h3 className="mb-2 text-sm font-medium">{passportTexts.history}</h3>
+                <ol className="flex flex-col gap-2 text-sm">
+                  {passport.data.history.map((entry) => (
+                    <li key={entry.id} className="flex flex-wrap items-baseline justify-between gap-2 border-b pb-2 last:border-0">
+                      <span className="font-mono text-xs">{entry.serial}</span>
+                      <span className="text-muted-foreground">
+                        {formatDateTime(entry.assignedAt)}
+                        {entry.releasedAt ? ` · ${passportTexts.released} ${formatDateTime(entry.releasedAt)}` : ''}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ) : null}
+          </>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

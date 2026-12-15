@@ -9,6 +9,8 @@ export const navTexts = {
   items: {
     dashboard: 'Painel',
     companies: 'Empresas',
+    inventory: 'Inventário',
+    access: 'Acessos',
     members: 'Membros',
     cards: 'Cartões',
     profiles: 'Perfis',

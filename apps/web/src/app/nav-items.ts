@@ -1,9 +1,11 @@
 import type { Permission } from '@nfc-business/shared/permissions';
 import {
+  Boxes,
   Building2,
   ChartColumn,
   Contact,
   IdCard,
+  KeyRound,
   LayoutDashboard,
   Palette,
   ScrollText,
@@ -27,6 +29,9 @@ export interface NavItem {
 export const navItems: readonly NavItem[] = [
   { to: '/painel', label: navTexts.items.dashboard, icon: LayoutDashboard, end: true },
   { to: '/painel/empresas', label: navTexts.items.companies, icon: Building2, permission: 'companies.manage' },
+  { to: '/painel/inventario', label: navTexts.items.inventory, icon: Boxes, permission: 'inventory.manage' },
+  // «Acessos» aparece aos dois lados: a plataforma concede delegações, o cliente vê as que existem sobre si.
+  { to: '/painel/acessos', label: navTexts.items.access, icon: KeyRound, permission: 'access.view' },
   { to: '/painel/membros', label: navTexts.items.members, icon: Users, permission: 'members.manage' },
   { to: '/painel/cartoes', label: navTexts.items.cards, icon: IdCard, permission: 'cards.view' },
   { to: '/painel/perfis', label: navTexts.items.profiles, icon: Contact, permission: 'profiles.view' },
