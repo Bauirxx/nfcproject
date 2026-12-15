@@ -67,16 +67,22 @@ O envio de emails do Supabase tem um limite baixo de mensagens por hora. Para pr
 
 ## 7. Migrações pendentes e o espelho de `app.users` (ADR-0027, fase A)
 
-**Atalho:** `supabase/aplicar-pendentes.sql` junta, por ordem, as sete migrações que faltam aplicar
-(`0001` corrigida, `0005`, `0006`, `0007`, `0008`, `0009` e `0010`). Abra o SQL Editor, cole o ficheiro
-inteiro e carregue em Run; depois siga do ponto 2. Todas são idempotentes — aplicar duas vezes não faz
-diferença. Testado a 2026-12-04 contra um cluster com o estado da produção (a `0001` antiga mais a `0002`
-a `0004`), e a 2026-12-14 contra o PostgreSQL do stack local.
+**Atalho:** `supabase/aplicar-pendentes.sql` junta, por ordem, as oito migrações que faltam aplicar
+(`0001` corrigida, `0005`, `0006`, `0007`, `0008`, `0009`, `0010` e `0011`). Abra o SQL Editor, cole o
+ficheiro inteiro e carregue em Run; depois siga do ponto 2. Todas são idempotentes — aplicar duas vezes não
+faz diferença. Testado a 2026-12-04 contra um cluster com o estado da produção (a `0001` antiga mais a
+`0002` a `0004`), e a 2026-12-15 contra o PostgreSQL do stack local.
 
-**A ordem entre a 0009 e a 0010 importa.** As duas reescrevem a lista fechada de ações do `audit_logs`
-inteira, por isso aplicar a 0009 **depois** da 0010 remove a ação `company.kind_changed` e a mudança de
-tipo de cliente passa a ser recusada pela base de dados. Correr este ficheiro inteiro, por ordem, repõe
-tudo; é por isso que ele é o caminho recomendado.
+**A ordem entre a 0009, a 0010 e a 0011 importa.** As três reescrevem a lista fechada de ações do
+`audit_logs` inteira, por isso aplicar uma delas **depois** de uma posterior remove as ações da posterior
+(`company.kind_changed`, `company.services_changed`) e o registo dessas ações passa a ser recusado pela base
+de dados. Correr este ficheiro inteiro, por ordem, repõe tudo; é por isso que ele é o caminho recomendado.
+
+**A 0011 tem de estar aplicada antes do deploy do código da T-BE-25.** Com o código novo e sem a migração,
+`app.company_services` não existe, a sessão fica sem serviços contratados e — porque a permissão efetiva é
+papel ∩ serviços — o painel fica vazio para todos os clientes. Pela ordem certa (migração primeiro, deploy
+depois) não há momento nenhum em que isso aconteça: a migração sozinha não muda comportamento nenhum, porque
+contrata todos os serviços às organizações que já existem.
 
 Uma a uma, se preferir:
 

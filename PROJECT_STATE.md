@@ -33,7 +33,7 @@ Atualizado em 2026-12-09. **Para retomar noutro PC, comece pela secção «Regis
 
 ## Módulos
 
-auth, companies, members, cards, profiles, sharing (página pública e VCF), contact-sending, analytics, themes (dentro dos perfis, P-02), audit e uploads. Todos têm ecrãs e endpoints reais. Mais `diagnostics` (ADR-0032), que é de operação e não de domínio: só tem endpoint, sem ecrã. Desde a T-BE-24 (ADR-0033), `companies` descreve dois tipos de cliente — empresas e particulares — na mesma tabela e com as mesmas políticas.
+auth, companies, members, cards, profiles, sharing (página pública e VCF), contact-sending, analytics, themes (dentro dos perfis, P-02), audit e uploads. Todos têm ecrãs e endpoints reais. Mais `diagnostics` (ADR-0032), que é de operação e não de domínio: só tem endpoint, sem ecrã. Desde a T-BE-24 (ADR-0033), `companies` descreve dois tipos de cliente — empresas e particulares — na mesma tabela e com as mesmas políticas; desde a T-BE-25 (ADR-0034), guarda também que serviços cada organização contratou, e a permissão efetiva de qualquer módulo é papel ∩ serviços.
 
 ## Funcionalidades concluídas
 
@@ -76,6 +76,7 @@ O que mais existe e está verificado:
 
 | Tarefa | Estado | O que falta |
 | --- | --- | --- |
+| T-BE-25 Serviços contratados por organização (ADR-0034) | Em testes | Migração `0011_servicos_contratados.sql`: catálogo `app.services`, contratos `app.company_services`, RLS com escrita só do `platform_admin` e auto-leitura pelo `app.user_id`, nova ação `company.services_changed`. **Não destrutiva e sem mudança de comportamento**: contrata todos os serviços às organizações que já existem. A permissão efetiva passa a ser **papel ∩ serviços contratados**: `can()` mudou de assinatura de propósito (`can({role, services}, permission)`), para o compilador apontar cada ponto de chamada; `PERMISSION_SERVICE` é um `Record` exaustivo, por isso uma permissão nova sem serviço declarado é erro de compilação. `SessionService` lê os serviços na mesma consulta do nome da organização e devolve-os vazios quando a leitura falha (negar por defeito); `requirePermission` é o único ponto da interseção e distingue `forbidden` de `service_not_contracted`. O `platform_admin` está isento — não é cliente de si próprio —, e há um teste a fixar que a isenção não lhe dá nada que a matriz não dê. Frontend: secção «Serviços contratados» no formulário da organização; menu e rotas seguem a interseção. Testes: 729 unitários, 72 no `test-migrations.sh` (16 na secção 13 nova, com duas mutações de controlo da RLS), 127 funcionais no `docker-verificar.sh` (19 na secção 10 nova) e 14 pela base de dados, contra o stack local com Supabase Auth real. **Falta**: aplicar a 0011 em produção **antes** do deploy do código — os dois são do dono |
 | T-BE-24 Empresas e clientes particulares (ADR-0033) | Em testes | Migração `0010_organizacoes_e_particulares.sql`: coluna `kind` em `app.companies` (`company` por omissão, `individual`), índice parcial, nova ação `company.kind_changed` no `audit_logs`. **Não destrutiva**: as organizações já criadas ficam `company`, nenhuma política, vista ou token é tocado, e os cartões em circulação respondem como antes. Backend: `kind` no SELECT e em `toCompany`; criar um particular dispensa o `adminEmail` e convida o `contactEmail`; `MembersService.assertCanInvite` recusa o segundo convite com 409 `individual_single_member`, lendo o tipo e a contagem da base de dados; a mudança de tipo tem auditoria própria com os dois valores e é recusada quando passaria a particular uma organização com vários membros. Frontend e API simulada com as mesmas regras. Testes: 705 unitários, 56 no `test-migrations.sh` (12 na secção 12 nova), 108 funcionais no `docker-verificar.sh` (11 na secção 9 nova) contra o stack local com Supabase Auth real. **Falta**: aplicar a 0010 em produção e o deploy do código — os dois são do dono |
 | T-BE-21 Desativar empresas (ADR-0027 reutiliza o espelho; ver `requirements.md`) | Em revisão | Migração `0009_company_status.sql`: coluna `status` (`active` por omissão, `inactive` suspende), index parcial em `inactive`, `public_cards` passa a exigir `co.status = 'active'`, política `companies_self_read` (SELECT-only, deixa o `SessionService` ler o estado da empresa durante o `readMirror`), nova ação `company.status_changed` no `audit_logs`. Backend: `SessionService.readMirror` faz LEFT JOIN em `app.companies` e `toSession` devolve `null` quando a empresa é `inactive` (exceto `platform_admin`); `CompaniesController.update` regista `company.status_changed` com `{from, to}` em metadata. Frontend: coluna «Estado» com badge, botão «Desativar/Reativar» por linha com `ConfirmDialog` e aviso explícito («os cartões respondem com a página neutra 404»). Testes: 676 unitários (91 shared + 213 api + 372 web), 44 verificações no `test-migrations.sh` com 8 novas na secção 11 e mutação de controlo. Migração **aplicada em produção a 2026-12-09** e verificada por quatro consultas diretas ao Supabase real. **Falta**: deploy do código (o pull request). A ordem é a segura — a 0009 sozinha não muda comportamento, porque é o `SessionService` que lê o `status`; e a base de dados de produção tem zero empresas |
 | T-BE-20 Papel e empresa a partir de `app.users`: fase B (ADR-0027) | Em testes | Aplicado em produção a 2026-12-09: 0005/0006/0007/0008 limpas, 5 verificações diretas contra o Supabase real a confirmar o estado, 10/10 do `database.integration.test.ts`. Migração 0007, `app.user_id` posto no `DatabaseService` por transação, `SessionService.toSession` passa a ler `app.users` e devolve `null` sem linha — login responde `invalid_credentials` genérico. Correção adicional: `0008_privilegios_do_app_backend.sql` para repor os revokes que a reaplicação da 0001 tinha anulado. 671 testes a passar (91 shared + 209 api + 371 web), 36/36 do `test-migrations.sh` (secções 9 e 10 novas com mutações de controlo). **Falta**: deploy do código em produção (o pull request) |
@@ -133,6 +134,16 @@ Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
 
 ## Alterações recentes
 
+- 2026-12-15: **serviços contratados por organização (T-BE-25, ADR-0034)** — o conflito arquitetural mais sério do diagnóstico, resolvido.
+  - **A permissão efetiva passa a ser papel ∩ serviços contratados.** O papel fica em código, porque é a mesma regra em toda a plataforma; o serviço passa a dados, por organização. Dar ou tirar um serviço a um cliente é uma linha na base de dados, com auditoria, e não um deploy — que é o que a secção 2 do pedido exigia.
+  - **Onde está a honestidade da decisão:** o que fica configurável sem código é *que cliente tem que serviço*. Criar um serviço novo continua a precisar de código, porque a funcionalidade em si é código. Está escrito no ADR-0034 em vez de prometido.
+  - **Migração 0011 não muda comportamento nenhum:** contrata todos os serviços a todas as organizações que já existem. A ativação é gradual, como o pedido pede. O `not exists` do passo de retrocompatibilidade impede que uma reaplicação devolva um serviço que o operador tenha retirado à mão.
+  - **A assinatura do `can()` mudou de propósito.** Deixar os serviços opcionais faria os pontos de chamada antigos continuar a compilar e a decidir *sem* a interseção. O compilador apontou os nove e cada um teve de ser decidido.
+  - **Um teste apanhou uma regressão real:** `analytics.view` do `platform_admin` depende do serviço `analytics`, e o operador não contrata serviços — as estatísticas da plataforma desapareciam para quem a opera. Daí a isenção do operador, que é o modelo (não é cliente de si próprio) e tem um teste a fixar que não lhe dá nada que a matriz não dê.
+  - **Os serviços são lidos a cada pedido, não guardados no cookie:** tirar um serviço tem efeito no pedido seguinte de uma sessão já aberta. Verificado de ponta a ponta contra o Auth real.
+  - **Quem contrata é o operador**, nas políticas RLS e no papel: um `company_admin` que pudesse escrever em `app.company_services` contratava-se a si mesmo o que não paga. Verificado pela API e pela base de dados.
+  - **Tirar um serviço não apaga dados nem desliga cartões em circulação**; restringe o painel. Suspender um cliente continua a ser o `status` da 0009.
+  - **Verificado:** 729 testes unitários, 72 verificações no `test-migrations.sh` (16 novas) sobre 11 migrações, 127 funcionais no `docker-verificar.sh` (19 novas, na secção 10) e 14 pela base de dados, contra o stack local com Supabase Auth real.
 - 2026-12-14: **empresas e clientes particulares no mesmo modelo (T-BE-24, ADR-0033)** — primeira tarefa da evolução para plataforma empresarial.
   - **Um particular é uma organização de um.** Coluna `kind` em `app.companies` (`company` por omissão, `individual`), migração `0010` **não destrutiva**: as organizações já criadas ficam `company`, que é o que são, e nenhuma política RLS, vista pública ou token é tocado. Os cartões já vendidos respondem exatamente como antes, que era uma exigência explícita do pedido.
   - **A alternativa rejeitada é a decisão central** e está no ADR-0033: uma tabela separada para titulares particulares obrigaria a um segundo caminho de autorização em cada endpoint, porque `company_id` é a única fronteira de isolamento da aplicação. O ganho seria cosmético; o custo seria duplicar a parte do sistema que não pode falhar.
@@ -476,50 +487,64 @@ Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
 
 Verificado a 2026-12-10; as linhas que não dizem a data são de verificações anteriores e não foram
 repetidas desde então (o gitleaks em contentor e os e2e).
-- `pnpm typecheck`: sem erros (2026-12-14, 3 pacotes).
-- `pnpm lint`: sem erros nem avisos (2026-12-14). **É na raiz**, não `pnpm -r lint`: o `packages/shared` não tem esse script e o recursivo falha logo ali.
-- `pnpm -r test`: **705 testes a passar** (93 em `packages/shared`, 375 em `apps/web`, 237 em `apps/api`; mais 46 de integração ignorados sem `DB_INTEGRATION=1`). Verificado a 2026-12-14. Os 10 mais recentes são da T-BE-24 (a regra do membro único de um particular, com a organização a ser lida da base de dados; o `kind` por omissão no pedido de criação; o seletor e a recusa na interface). Antes deles, 19 do módulo `diagnostics` (13 fixam a semântica do `trust proxy` com pedidos reais, 6 a autorização por papel).
-- `scripts/docker-local.sh`: **11 verificações a passar** e o stack completo de pé (2026-12-10). `scripts/docker-verificar.sh`: **108 verificações funcionais a passar, mais 12 pela base de dados** (2026-12-14; eram 97 a 2026-12-10). **Estava a falhar no primeiro login desde a migração 0007** e ninguém o sabia — ver T-BE-23; voltou a correr de ponta a ponta depois da correção. Inclui 4 verificações novas do `GET /api/diagnostics/forwarding`: 403 ao `company_editor`, 200 ao `platform_admin`, a cadeia devolvida sem filtragem, e uma cadeia forjada que não é tomada como IP do cliente.
+- `pnpm typecheck`: sem erros (2026-12-15, 3 pacotes).
+- `pnpm lint`: sem erros nem avisos (2026-12-15). **É na raiz**, não `pnpm -r lint`: o `packages/shared` não tem esse script e o recursivo falha logo ali.
+- `pnpm -r test`: **729 testes a passar** (101 em `packages/shared`, 379 em `apps/web`, 249 em `apps/api`; mais 46 de integração ignorados sem `DB_INTEGRATION=1`). Verificado a 2026-12-15. Os 24 mais recentes são da T-BE-25 (a interseção papel ∩ serviços, incluindo o limite da isenção do operador; o `requirePermission` com os dois códigos de erro, em `common/access.test.ts` — que não existia; os serviços na sessão e o que acontece quando a leitura falha; o menu e a rota direta a seguirem o contrato; e o contrato restrito no formulário). Antes deles, 10 da T-BE-24 (a regra do membro único de um particular, com a organização a ser lida da base de dados; o `kind` por omissão no pedido de criação; o seletor e a recusa na interface). Antes deles, 19 do módulo `diagnostics` (13 fixam a semântica do `trust proxy` com pedidos reais, 6 a autorização por papel).
+- `scripts/docker-local.sh`: **11 verificações a passar** e o stack completo de pé (2026-12-10). `scripts/docker-verificar.sh`: **127 verificações funcionais a passar, mais 14 pela base de dados** (2026-12-15; eram 108 a 2026-12-14 e 97 a 2026-12-10). **Estava a falhar no primeiro login desde a migração 0007** e ninguém o sabia — ver T-BE-23; voltou a correr de ponta a ponta depois da correção. Inclui 4 verificações novas do `GET /api/diagnostics/forwarding`: 403 ao `company_editor`, 200 ao `platform_admin`, a cadeia devolvida sem filtragem, e uma cadeia forjada que não é tomada como IP do cliente.
 - gitleaks 8.30.1 (em contentor): 8 ocorrências, **todas em ficheiros ignorados pelo Git** (`.docker/env` e `apps/web/dist/`); zero no que seria commitado.
 - `pnpm --filter @nfc-business/web test:e2e`: **54 execuções a passar** (27 testes × `desktop` e `mobile-360`), contra o build com a CSP de produção.
 - Builds: web com o orçamento do bundle (página pública ~77 KB gzip, abaixo de 100 KB) e api (`dist/server.cjs`, que arranca e responde em JSON).
 - `scripts/check-production.sh` contra produção (2026-12-10, depois do merge e do deploy): **26 das 26 verificações de borda a passar**. Com `--rate-limits`: **3 falhas**, que são o defeito aberto da T-BE-22 e não ruído do teste — pelo frontend passam 250 de 250 pedidos sem um 429, e direto à API passam 224.
 - CI no GitHub (**PR #17**, 2026-12-09): **8 de 10 verificações verdes à primeira**, com o `images`, o `e2e` e o passo de integração do job «Base de dados» a correrem fora deste Mac pela primeira vez — e a passarem. As duas que falharam (`Vulnerabilidades em dependências`, `Semgrep`) estão corrigidas; ver «Alterações recentes».
 - A instabilidade sob carga dos `findBy*` está resolvida (`asyncUtilTimeout` de 5 s em `src/test/setup.ts`); três execuções seguidas do `pnpm test` da raiz, verdes.
-- `scripts/test-migrations.sh`: **56 verificações a passar** sobre **10 migrações** (aplicadas duas vezes num PostgreSQL 17 limpo, regra 3; inclui os sete cenários do espelho da 0006, os 14 privilégios da 0008, as 8 do `status` da 0009 e as 12 do `kind` da 0010, com mutação de controlo em cada bloco novo). Verificado a 2026-12-14. A secção 12 apanhou uma armadilha real: reaplicar sozinha uma migração anterior **remove da lista fechada do `audit_logs` as ações das posteriores**, porque cada uma reescreve a lista inteira — fica verificado nos dois sentidos.
+- `scripts/test-migrations.sh`: **72 verificações a passar** sobre **11 migrações** (aplicadas duas vezes num PostgreSQL 17 limpo, regra 3; inclui os sete cenários do espelho da 0006, os 14 privilégios da 0008, as 8 do `status` da 0009, as 12 do `kind` da 0010 e as 16 dos serviços da 0011, com mutação de controlo em cada bloco novo). Verificado a 2026-12-15. A secção 12 apanhou uma armadilha real: reaplicar sozinha uma migração anterior **remove da lista fechada do `audit_logs` as ações das posteriores**, porque cada uma reescreve a lista inteira — fica verificado nos dois sentidos.
 - `scripts/test-integration.sh`: **45 dos 46 testes de integração a passar** contra um PostgreSQL 17 temporário local, com a aplicação ligada como `app_backend` — RLS, isolamento entre empresas (oito tabelas, membros, empresas, uploads), cartões, perfis, envio de contacto, painel e a máquina de estados dos uploads. Sem `.env` e sem segredos; corre também no job «Base de dados» do CI.
 - **Medido outra vez a 2026-12-14 neste Mac, e o número acima não se reproduz: 29 passam, 16 ficam por correr e 1 falha.** Não é regressão — confirmado por `git stash`: o mesmo resultado sem nenhuma alteração desta sessão. É o ambiente: o `apps/api/.env` deste Mac não tem credenciais utilizáveis do Supabase (verificado só pela estrutura — tem as 11 chaves —, nunca pelos valores). Dois efeitos: o `isolation.integration.test.ts` inteiro (16 casos) não chega a correr, porque o `testAccounts()` tenta criar as contas no Supabase Auth e recebe `invalid JWT: token contains an invalid number of segments`; e o 2.º bloco de `uploads.integration.test.ts` **falha** em vez de ser ignorado, porque o driver local responde «o Storage não faz parte do stack local». Para repor os 45: preencher o `apps/api/.env` com os valores do Supabase (ponto 2 das ações do dono). O isolamento entre empresas continua coberto pela API no `docker-verificar.sh`, que o exercita contra o stack real.
 - O **46.º** é a ida e volta por HTTPS ao Supabase Storage (2.º bloco de `uploads.integration.test.ts`): continua ignorado neste Mac, porque o `apps/api/.env` está vazio. A última execução contra o Supabase real foi no PC do trabalho a 2026-11-19 (158 asserções), antes da reposição do MFA.
 
 ## Registo de continuidade
 
-### Retomar aqui (sessão de 2026-12-14, Mac novo)
+### Retomar aqui (sessão de 2026-12-15)
 
-**Última tarefa: T-BE-24 — empresas e clientes particulares no mesmo modelo (ADR-0033).** É a primeira
-tarefa da evolução para plataforma empresarial pedida pelo dono.
+**Última tarefa: T-BE-25 — serviços contratados por organização (ADR-0034).** É a segunda tarefa da
+evolução para plataforma empresarial, e era o conflito arquitetural mais sério do diagnóstico.
 
-**Estado exato.** `main` em `5b100d3` (os 5 commits da sessão anterior continuam **por fazer push**) mais
-o trabalho desta sessão. Testes: 705 unitários, 56 no `test-migrations.sh` sobre 10 migrações, 108
-verificações funcionais no `docker-verificar.sh` mais 12 pela base de dados, typecheck e lint limpos.
-Tudo verificado contra o stack local em Docker, com Supabase Auth real.
+**Estado exato.** `main` em `ad311d6`, com **7 commits por fazer push** (os 5 de sessões anteriores mais
+os 2 da T-BE-24), e o trabalho da T-BE-25 por commitar. Testes: 729 unitários, 72 no
+`test-migrations.sh` sobre 11 migrações, 127 verificações funcionais no `docker-verificar.sh` mais 14 pela
+base de dados, typecheck e lint limpos. Tudo verificado contra o stack local em Docker, com Supabase Auth
+real.
 
-**O que foi feito nesta sessão.** Um particular passou a ser **uma organização de um**: a mesma linha em
-`app.companies`, as mesmas políticas RLS, os mesmos testes de isolamento, com uma coluna `kind` que diz o
-que o cliente é. A alternativa — uma tabela separada para titulares particulares — foi rejeitada e está
-justificada no ADR-0033: `company_id` é a única fronteira de isolamento da aplicação, e uma segunda tabela
-obrigaria a um segundo caminho de autorização em cada endpoint, que é onde nascem as fugas entre
-inquilinos. Regras que ficaram no servidor, não no formulário: o segundo convite numa organização
-`individual` é recusado com 409 `individual_single_member`; criar um particular dispensa o `adminEmail` e
-convida o email de contacto; passar a particular uma organização com vários membros é recusado; e a
-mudança de tipo fica em auditoria com ação própria e os dois valores.
+**Nota sobre os commits**: o Git deste Mac não tem identidade configurada, por isso os commits da T-BE-24
+ficaram assinados como `sala situacao <salasituacao@salas-iMac.local>`. O GitHub não os associa à conta do
+dono. Corrigir com `git config --global user.email` (e `user.name`) antes do push, se isso importar.
 
-**Uma coisa que a verificação apanhou e vale a pena lembrar:** cada migração reescreve a lista fechada de
-ações do `audit_logs` **inteira**. Reaplicar sozinha uma migração anterior remove as ações das
-posteriores, e o registo dessas ações passa a ser recusado pela base de dados. A recuperação é reaplicar
-por ordem, e isso ficou verificado nos dois sentidos na secção 12 do `test-migrations.sh`.
+**O que foi feito nesta sessão.** A T-BE-24 ficou commitada (dois commits: implementação e documentação) e
+a T-BE-25 foi implementada e verificada.
+
+**A decisão da T-BE-25** é separar dois eixos que estavam colados: o **papel** (o que a pessoa faz na
+organização dela) fica em código, porque é a mesma regra em toda a plataforma; o **serviço contratado** (o
+que a organização comprou) passa a dados, por organização. A permissão efetiva é a interseção dos dois,
+decidida no servidor a partir da sessão. Papéis configuráveis por cliente foram rejeitados e está
+justificado no ADR-0034: papéis inventados por cliente não têm testes de isolamento possíveis.
+
+O que fica configurável sem código é *que cliente tem que serviço*; criar um serviço novo continua a
+precisar de código, porque a funcionalidade em si é código. Está escrito no ADR em vez de prometido.
+
+**Três coisas desta sessão que vale a pena lembrar:**
+1. **Um teste apanhou uma regressão real.** `analytics.view` do `platform_admin` depende do serviço
+   `analytics`, e o operador não contrata serviços: as estatísticas da plataforma desapareciam para quem a
+   opera. Daí a isenção do operador na `can()`, que é o modelo — não é cliente de si próprio — e tem um
+   teste a fixar que não lhe dá nada que a matriz não dê. É da mesma família do
+   `or current_setting('app.is_platform_admin')` das políticas RLS, que a T-BE-27 vai rever.
+2. **A assinatura do `can()` mudou de propósito.** Deixar os serviços opcionais faria os pontos de chamada
+   antigos continuar a compilar e a decidir *sem* a interseção. Assim o compilador apontou os nove.
+3. **A armadilha da ordem das migrações repetiu-se** com `company.services_changed`, como era de esperar: a
+   secção 13 do `test-migrations.sh` verifica-a nos dois sentidos, tal como a 12.
 
 **O que falta, por ordem — os primeiros são todos do dono:**
-1. **Push dos commits locais** (os 5 da sessão anterior mais os desta). Push e pull request são do dono.
+1. **Push dos commits locais** (7 feitos, mais os da T-BE-25 quando forem commitados). Push e pull request
+   são do dono.
 2. **Iniciar sessão em produção e confirmar que entra.** Continua a ser a pendência mais importante: é o
    risco da fase B do ADR-0027. **Se não entrar:** reverter o deploy no Render; as migrações não precisam
    de ser desfeitas.
@@ -528,10 +553,12 @@ por ordem, e isso ficou verificado nos dois sentidos na secção 12 do `test-mig
    `render.yaml`, redeployar, confirmar com `-H 'X-Forwarded-For: 1.2.3.4'` (o `resolvedIp` tem de
    continuar a ser o IP real) e fechar com `bash scripts/check-production.sh --rate-limits`: os aceites
    têm de ser ~60, não ~250. Detalhe na secção da sessão anterior.
-4. **Aplicar a migração 0010 em produção** (`supabase/aplicar-pendentes.sql` inteiro, que já a inclui, ou
-   só o ficheiro da 0010 no SQL Editor). É segura em qualquer altura e não muda comportamento nenhum
-   sozinha: sem o código novo, o `kind` fica `company` em tudo e ninguém o lê. **A ordem importa ao
-   contrário:** aplicar a 0009 depois da 0010 tira `company.kind_changed` da lista fechada.
+4. **Aplicar as migrações 0010 e 0011 em produção** (`supabase/aplicar-pendentes.sql` inteiro, que já as
+   inclui, é o caminho recomendado). Nenhuma delas muda comportamento sozinha: sem o código novo, o `kind`
+   fica `company` em tudo e os serviços ficam todos contratados. **Duas regras de ordem:** aplicar uma
+   migração anterior depois de uma posterior tira as ações da posterior da lista fechada do `audit_logs`; e
+   a **0011 tem de estar aplicada antes do deploy do código da T-BE-25** — com o código novo e sem a
+   migração, a sessão fica sem serviços e o painel fica vazio para todos os clientes.
 5. **Confirmar o interruptor do deploy automático no painel do Render** (Settings → Build & Deploy →
    Auto-Deploy → Off), porque a alteração ao `render.yaml` pode ser inerte.
 6. Resto das pendências do dono, inalteradas: cópia de segurança fora do Mac e primeiro teste de restauro
@@ -539,18 +566,19 @@ por ordem, e isso ficou verificado nos dois sentidos na secção 12 do `test-mig
    GitHub, alertas do Dependabot, «After CI Checks Pass» no Render, e os modelos de email e Redirect URLs
    no Supabase Auth.
 
-**Próxima tarefa de desenvolvimento: T-BE-25** — catálogo de funcionalidades e serviços contratados por
-organização, com o `can()` a passar a ser *papel ∩ serviços contratados*, resolvido em tempo de execução
-a partir da base de dados. É o conflito arquitetural mais sério do diagnóstico: hoje a matriz de
-permissões está compilada no bundle, e a secção 2 do pedido exige serviços configuráveis por organização
-**sem alterar código**. Depois dela, T-BE-26 (inventário: lotes, números de série, atribuição única,
-passaporte do cartão) e T-BE-27 (acesso delegado com âmbito, motivo, validade e auditoria, que substitui
-o `or current_setting('app.is_platform_admin')` das políticas RLS).
+**Próxima tarefa de desenvolvimento: T-BE-26** — inventário dos cartões: lotes, números de série,
+atribuição única (um cartão físico ligado a um e um só titular de cada vez) e passaporte do cartão. Depois
+dela, T-BE-27 (acesso delegado com âmbito, motivo, validade e auditoria, que substitui o
+`or current_setting('app.is_platform_admin')` das políticas RLS — e, com ele, deve rever-se a isenção do
+`platform_admin` na `can()`, que é da mesma família).
 
-**Como verificar em local**: `bash scripts/test-migrations.sh` (56 verificações, 10 migrações);
-`pnpm -r test` (705); `pnpm typecheck` e `pnpm lint` (o lint é na raiz, **não** `pnpm -r lint`: o
+Fica ainda em aberto, e agora é possível por cima da T-BE-25: **planos** como conjuntos de serviços, e
+**serviços com limites** (por exemplo, um número máximo de cartões) — hoje um serviço é só sim ou não.
+
+**Como verificar em local**: `bash scripts/test-migrations.sh` (72 verificações, 11 migrações);
+`pnpm -r test` (729); `pnpm typecheck` e `pnpm lint` (o lint é na raiz, **não** `pnpm -r lint`: o
 `packages/shared` não tem esse script). Com Docker: `bash scripts/docker-local.sh` e
-`bash scripts/docker-verificar.sh` (108 funcionais + 12 pela base de dados). Contra produção:
+`bash scripts/docker-verificar.sh` (127 funcionais + 14 pela base de dados). Contra produção:
 `bash scripts/check-production.sh` (26 OK) e `--rate-limits` (3 falhas conhecidas até a T-BE-22 fechar).
 
 ---
@@ -843,7 +871,7 @@ se não precisar dele (`docker stop baquirxxxx-postgres-1`). Não o parei por n�
 1. ~~Reposição do MFA por um administrador~~ — **feita a 2026-11-20** (T-BE-12, ADR-0023), e o caso de isolamento de `isolation.integration.test.ts` **passou a correr a 2026-12-04** (T-BE-16): nada em falta.
 2. ~~Procedimento de gravação dos chips NFC~~ — **feito a 2026-12-02** (T-BE-14, ADR-0026, `docs/gravacao-dos-chips.md`). Falta só o dono gravar o primeiro chip, depois do domínio próprio.
 3. ~~Papel e empresa a partir de `app.users`: fase B~~ — **feita a 2026-12-09** (T-BE-20, ADR-0027). Falta ao dono aplicar o `supabase/aplicar-pendentes.sql` (agora inclui a 0007) ANTES de o deploy entrar em produção.
-4. ~~Clientes particulares no modelo~~ — **feito a 2026-12-14** (T-BE-24, ADR-0033, migração 0010). Falta ao dono aplicar a 0010 em produção e o deploy do código. A seguir, na evolução: **T-BE-25** (serviços contratados por organização, com o `can()` a passar a *papel ∩ serviços*), T-BE-26 (inventário) e T-BE-27 (acesso delegado).
+4. ~~Clientes particulares no modelo~~ — **feito a 2026-12-14** (T-BE-24, ADR-0033, migração 0010). ~~Serviços contratados por organização~~ — **feito a 2026-12-15** (T-BE-25, ADR-0034, migração 0011): o `can()` passou a *papel ∩ serviços*. Falta ao dono aplicar a 0010 e a 0011 em produção e o deploy do código — **a 0011 antes do deploy**. A seguir, na evolução: **T-BE-26** (inventário: lotes, números de série, atribuição única) e T-BE-27 (acesso delegado).
 5. **Medir a cadeia de proxies e fechar a T-BE-22** — `GET /api/diagnostics/forwarding` como `platform_admin` (ADR-0032). Substitui a antiga tarefa «confirmar o `TRUST_PROXY_HOPS=2`»: o número não se confirma por suposição, mede-se.
 6. **Correr `scripts/check-production.sh` depois do próximo deploy** (critério 1 da T-BE-13). Quatro das 26 verificações falham hoje porque as correções ainda não estão publicadas.
 7. ~~T-FE-26 (axe)~~, ~~T-FE-27 (Playwright)~~ e ~~T-BE-16 (integração sem Supabase)~~ — **feitas** (2026-11-20, 2026-12-02 e 2026-12-04). Com a T-FE-27 fechou também a T-FE-01. A RNF-FE-09 está cumprida. **Quando o CI correr os passos novos pela primeira vez**, confirmar que passam também no runner: o job `e2e` (mais lento do que este Mac; há `retries: 1`) e o passo de integração do job «Base de dados» (liga ao serviço `postgres` com `scram-sha-256`, ao contrário do cluster local que usa `trust`).
