@@ -9,6 +9,7 @@ import type { AuthIdentity, ResolvedSession, SessionUser } from '../common/sessi
 import { loadEnv } from '../config/env';
 import type { SignInResult, SupabaseAuthService } from '../supabase/supabase-auth.service';
 import { MFA_ATTEMPTS_PER_MINUTE, MfaController } from './mfa.controller';
+import { SERVICES } from '@nfc-business/shared/constants';
 
 const env = loadEnv({ NODE_ENV: 'development' });
 const COOKIES = 'nfc_access=acesso; nfc_refresh=renovacao';
@@ -20,6 +21,7 @@ const admin: SessionUser = {
   role: 'platform_admin',
   companyId: null,
   companyName: null,
+  services: [...SERVICES],
   mfaEnabled: false,
   mfaRequired: true,
 };

@@ -23,6 +23,21 @@ export const companyTexts = {
     active: 'Ativa',
     inactive: 'Inativa',
   },
+  /** Serviços contratados (T-BE-25). Os nomes são do produto, não do nome técnico do serviço. */
+  services: {
+    profiles: 'Perfis digitais',
+    cards: 'Cartões NFC',
+    contact_sharing: 'Envio de contacto',
+    analytics: 'Estatísticas',
+    themes: 'Personalização',
+  },
+  servicesHints: {
+    profiles: 'Criar e editar os perfis que os cartões mostram.',
+    cards: 'Gerir os cartões, os estados e a ligação ao perfil.',
+    contact_sharing: 'Enviar o contacto de um perfil por email, WhatsApp ou SMS.',
+    analytics: 'Ver as visitas, os cliques e as transferências dos cartões.',
+    themes: 'Mudar as cores, o modelo e o logótipo da página pública.',
+  },
   statusChange: {
     deactivateButton: 'Desativar',
     activateButton: 'Reativar',
@@ -70,6 +85,9 @@ export const companyTexts = {
   },
   fields: {
     kind: 'Tipo de cliente',
+    services: 'Serviços contratados',
+    servicesHint:
+      'Só aparece ao cliente o que estiver contratado. Tirar um serviço não apaga dados nem desliga cartões já em circulação — esconde a secção e recusa as operações desse serviço.',
     kindCompany: 'Empresa',
     kindIndividual: 'Particular',
     kindHint: 'Um particular é uma organização de um: tem um único membro, que é o próprio.',

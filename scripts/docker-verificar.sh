@@ -182,6 +182,15 @@ verificar 'o login ficou registado em audit_logs' 'sim' \
 verificar 'a mudança de tipo de cliente guardou o valor anterior e o novo' 'individual>company' \
   "$(como_postgres "select (metadata->>'from') || '>' || (metadata->>'to') from app.audit_logs where action = 'company.kind_changed' order by created_at desc limit 1" | tail -1 | tr -d '[:space:]')"
 
+# T-BE-25: a mudança de contrato guarda o que entrou e o que saiu, pelo mesmo motivo.
+verificar 'a mudança de serviços guardou o que foi tirado' 'cards' \
+  "$(como_postgres "select metadata->>'removed' from app.audit_logs where action = 'company.services_changed' and metadata->>'removed' <> '' order by created_at desc limit 1" | tail -1 | tr -d '[:space:]')"
+
+# Os contratos são do operador, não do cliente. Um `delete` que a RLS não autoriza não dá erro: apaga zero
+# linhas, em silêncio. Por isso verifica-se pelo efeito — o que interessa é que nada saiu.
+verificar 'nem com o contexto da própria empresa a aplicação apaga contratos' '5' \
+  "$(como_backend_na_empresa "$EMPRESA" "delete from app.company_services where company_id = '$EMPRESA';" >/dev/null; como_postgres "select count(*) from app.company_services where company_id = '$EMPRESA'" | tail -1 | tr -d '[:space:]')"
+
 verificar 'nenhuma password nem token nos audit_logs' 'nao' \
   "$(como_postgres "select count(*) > 0 from app.audit_logs where (to_jsonb(app.audit_logs.*)::text ~* '(password|secret|bearer |eyJ)')" | tail -1 | tr -d '[:space:]' | sed 's/^t$/sim/;s/^f$/nao/')"
 

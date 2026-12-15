@@ -11,6 +11,7 @@ import type { SessionUser } from '../common/session-user';
 import { loadEnv } from '../config/env';
 import type { SupabaseAuthService } from '../supabase/supabase-auth.service';
 import { AccountController, describeDevice } from './account.controller';
+import { SERVICES } from '@nfc-business/shared/constants';
 
 const breached = vi.hoisted(() => ({ value: false }));
 vi.mock('../common/breached-password', async (importOriginal) => {
@@ -63,6 +64,7 @@ describe('AccountController', () => {
     role: 'profile_owner',
     companyId: 'co_a',
     companyName: 'ACME',
+    services: [...SERVICES],
     mfaEnabled: false,
     mfaRequired: false,
   };

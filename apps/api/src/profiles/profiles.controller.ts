@@ -168,7 +168,7 @@ export class ProfilesController {
     const user = requirePermission(req, 'profiles.create');
     const companyId = requireCompany(user);
     // Só o company_admin atribui o dono (P-10).
-    if (body.ownerUserId !== undefined && !can(user.role, 'profiles.assignOwner')) throw forbidden();
+    if (body.ownerUserId !== undefined && !can(user, 'profiles.assignOwner')) throw forbidden();
     const profile = await this.database.withContext(dbContextOf(user), async (db) => {
       const ownerId = body.ownerUserId ? await this.companyUserOr404(db, companyId, body.ownerUserId) : null;
       const company = await db.query<{ name: string }>('select name from app.companies where id = $1', [companyId]);
@@ -199,8 +199,8 @@ export class ProfilesController {
   ): Promise<Profile> {
     const user = requirePermission(req, 'profiles.edit');
     // Autorizações antes de qualquer alteração: dono só pelo company_admin (P-10), tema só por quem gere temas (P-03).
-    if (body.ownerUserId !== undefined && !can(user.role, 'profiles.assignOwner')) throw forbidden();
-    if (body.theme !== undefined && !can(user.role, 'themes.manage')) throw forbidden();
+    if (body.ownerUserId !== undefined && !can(user, 'profiles.assignOwner')) throw forbidden();
+    if (body.theme !== undefined && !can(user, 'themes.manage')) throw forbidden();
 
     const profile = await this.database.withContext(dbContextOf(user), async (db) => {
       const current = await this.findOr404(db, user, id, true);

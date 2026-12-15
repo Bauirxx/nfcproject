@@ -21,5 +21,6 @@ export function useCurrentUser(): SessionUser | null {
 
 export function usePermission(permission: Permission): boolean {
   const user = useCurrentUser();
-  return user !== null && can(user.role, permission);
+  // O utilizador da sessão traz o papel e os serviços contratados: é o contexto que o `can` precisa.
+  return user !== null && can(user, permission);
 }

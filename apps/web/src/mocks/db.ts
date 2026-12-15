@@ -5,6 +5,7 @@ import type {
   CardHistoryAction,
   CardStatus,
   Role,
+  Service,
   ShareChannel,
   UploadMimeType,
   UploadPurpose,
@@ -43,6 +44,8 @@ export interface DbCompany {
   /** Empresa ou cliente particular (T-BE-24). Um particular é uma organização de um só membro. */
   kind: 'company' | 'individual';
   status: 'active' | 'inactive';
+  /** Serviços contratados (T-BE-25). A permissão efetiva é papel ∩ serviços. */
+  services: Service[];
   createdAt: string;
 }
 

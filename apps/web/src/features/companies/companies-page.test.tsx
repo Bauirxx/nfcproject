@@ -143,6 +143,45 @@ describe('CompanyFormPage', () => {
     expect(members[0]).toMatchObject({ email: 'joana@exemplo.test', role: 'company_admin', status: 'invited' });
   });
 
+  // T-BE-25: é aqui que o operador decide o que cada cliente tem contratado.
+  it('cria um cliente só com os serviços escolhidos', async () => {
+    const user = userEvent.setup();
+    renderApp({ route: '/painel/empresas/nova', as: 'u_marta' });
+
+    // Por omissão vem tudo contratado: o cliente novo não nasce mutilado.
+    const analytics = await screen.findByRole('checkbox', { name: /Estatísticas/ });
+    expect(analytics).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /Perfis digitais/ })).toBeChecked();
+
+    await user.click(analytics);
+    await user.click(screen.getByRole('checkbox', { name: /Personalização/ }));
+    await user.type(screen.getByLabelText('Nome da empresa'), 'Gráfica Zambeze');
+    await user.type(screen.getByLabelText('Email de contacto'), 'geral@zambeze.test');
+    await user.type(screen.getByLabelText('Email do administrador'), 'admin@zambeze.test');
+    await user.click(screen.getByRole('button', { name: 'Criar empresa' }));
+
+    expect(await screen.findByText('Gráfica Zambeze')).toBeInTheDocument();
+    const created = getDb().companies.find((company) => company.name === 'Gráfica Zambeze')!;
+    expect(created.services.toSorted()).toEqual(['cards', 'contact_sharing', 'profiles']);
+  });
+
+  it('tirar um serviço fica registado na auditoria com o que mudou', async () => {
+    const user = userEvent.setup();
+    renderApp({ route: '/painel/empresas/co_beta', as: 'u_marta' });
+
+    await screen.findByLabelText('Nome da empresa');
+    await user.click(screen.getByRole('checkbox', { name: /Estatísticas/ }));
+    await user.click(screen.getByRole('button', { name: 'Guardar alterações' }));
+
+    expect(await screen.findByText('Empresa guardada.')).toBeInTheDocument();
+    const beta = getDb().companies.find((company) => company.id === 'co_beta')!;
+    expect(beta.services).not.toContain('analytics');
+    // Os dados do cliente ficam: tirar um serviço restringe o painel, não apaga nada.
+    expect(beta.status).toBe('active');
+    expect(getDb().cards.filter((card) => card.companyId === 'co_beta').length).toBeGreaterThan(0);
+    expect(getDb().audit[0]).toMatchObject({ action: 'company.services_changed', target: 'Beta Logística' });
+  });
+
   it('não deixa passar a particular uma empresa com vários membros', async () => {
     const user = userEvent.setup();
     renderApp({ route: '/painel/empresas/co_acme', as: 'u_marta' });

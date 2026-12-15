@@ -84,6 +84,7 @@ describe('toCompany', () => {
       brand: { primaryColor: '#123456', accentColor: 'vermelho' },
       kind: 'company',
       status: 'active',
+      services: ['profiles', 'cards'],
       created_at: new Date('2026-01-01T00:00:00Z'),
       cards_count: 2,
       members_count: 3,
@@ -97,6 +98,41 @@ describe('toCompany', () => {
     });
   });
 
+  // T-BE-25: os serviços contratados vêm da linha e decidem permissões, por isso filtram-se.
+  it('mantém os serviços contratados que o código conhece', () => {
+    const company = toCompany({
+      id: 'co_a',
+      name: 'ACME',
+      contact_email: 'geral@acme.test',
+      logo_url: null,
+      brand: {},
+      kind: 'company',
+      services: ['analytics', 'servico_inventado', 'themes'],
+      status: 'active',
+      created_at: new Date('2026-01-01T00:00:00Z'),
+      cards_count: 0,
+      members_count: 0,
+    });
+    expect(company.services).toEqual(['analytics', 'themes']);
+  });
+
+  it('sem linha de serviços a organização fica sem nenhum contratado', () => {
+    const company = toCompany({
+      id: 'co_a',
+      name: 'ACME',
+      contact_email: 'geral@acme.test',
+      logo_url: null,
+      brand: {},
+      kind: 'company',
+      services: null,
+      status: 'active',
+      created_at: new Date('2026-01-01T00:00:00Z'),
+      cards_count: 0,
+      members_count: 0,
+    });
+    expect(company.services).toEqual([]);
+  });
+
   it('um status fora do enum cai no fallback active (defesa em profundidade)', () => {
     const company = toCompany({
       id: 'co_a',
@@ -106,6 +142,7 @@ describe('toCompany', () => {
       brand: {},
       kind: 'company',
       status: 'qualquer',
+      services: ['profiles', 'cards'],
       created_at: new Date('2026-01-01T00:00:00Z'),
       cards_count: 0,
       members_count: 0,
@@ -122,6 +159,7 @@ describe('toCompany', () => {
       brand: {},
       kind: 'company',
       status: 'inactive',
+      services: ['profiles', 'cards'],
       created_at: new Date('2026-01-01T00:00:00Z'),
       cards_count: 0,
       members_count: 0,
@@ -139,6 +177,7 @@ describe('toCompany', () => {
       brand: {},
       kind: 'individual',
       status: 'active',
+      services: ['profiles', 'cards'],
       created_at: new Date('2026-01-01T00:00:00Z'),
       cards_count: 1,
       members_count: 1,
@@ -155,6 +194,7 @@ describe('toCompany', () => {
       brand: {},
       kind: 'cooperativa',
       status: 'active',
+      services: ['profiles', 'cards'],
       created_at: new Date('2026-01-01T00:00:00Z'),
       cards_count: 0,
       members_count: 0,

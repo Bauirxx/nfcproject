@@ -35,7 +35,7 @@ export function AppShell() {
 
   if (!user) return null;
 
-  const items = navItems.filter((item) => !item.permission || can(user.role, item.permission));
+  const items = navItems.filter((item) => !item.permission || can(user, item.permission));
 
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[16rem_1fr]">

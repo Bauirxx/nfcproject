@@ -5,6 +5,7 @@ import { AuthGuard } from './auth.guard';
 import { ALLOW_WITHOUT_MFA_KEY } from './mfa.decorator';
 import { IS_PUBLIC_KEY } from './public.decorator';
 import type { ResolvedSession, SessionService } from './session.service';
+import { SERVICES } from '@nfc-business/shared/constants';
 
 function makeContext(request: Record<string, unknown> = {}): ExecutionContext {
   return {
@@ -32,6 +33,7 @@ function session(overrides: Partial<ResolvedSession> = {}): ResolvedSession {
       role: 'company_editor',
       companyId: 'c1',
       companyName: 'ACME',
+      services: [...SERVICES],
       mfaEnabled: false,
       mfaRequired: false,
     },

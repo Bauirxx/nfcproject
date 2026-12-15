@@ -1,6 +1,6 @@
-// Matriz de permissões por papel. No frontend serve apenas a usabilidade (esconder menus e ações);
-// o controlo de acesso real é sempre do backend.
-import { MFA_REQUIRED_ROLES, type Role } from './constants';
+// Matriz de permissões: papel ∩ serviços contratados (T-BE-25). No frontend serve apenas a usabilidade
+// (esconder menus e ações); o controlo de acesso real é sempre do backend, a partir da sessão.
+import { MFA_REQUIRED_ROLES, type Role, type Service } from './constants';
 
 export const PERMISSIONS = [
   'dashboard.view',
@@ -67,12 +67,83 @@ const MATRIX: Record<Role, readonly Permission[]> = {
   profile_owner: ['dashboard.view', 'profiles.view', 'profiles.edit', 'contact.send', 'analytics.view', 'account.manage'],
 };
 
-export function can(role: Role, permission: Permission): boolean {
-  return MATRIX[role].includes(permission);
+/**
+ * Serviço de que cada permissão depende, ou `null` se a permissão é estrutural — existe em qualquer
+ * organização, independentemente do que ela contratou (entrar no painel, gerir a conta, gerir membros,
+ * ver a auditoria dos próprios atos) ou é do operador da plataforma, que não contrata serviços a si mesmo.
+ *
+ * É um `Record` exaustivo de propósito: acrescentar uma permissão sem decidir de que serviço depende passa
+ * a ser um erro de compilação, e não uma permissão que escapa à interseção por esquecimento.
+ */
+export const PERMISSION_SERVICE: Record<Permission, Service | null> = {
+  'dashboard.view': null,
+  'companies.manage': null,
+  'members.manage': null,
+  'members.resetMfa': null,
+  'companies.resetAdminMfa': null,
+  'cards.view': 'cards',
+  'cards.manage': 'cards',
+  'profiles.view': 'profiles',
+  'profiles.create': 'profiles',
+  'profiles.edit': 'profiles',
+  'profiles.assignOwner': 'profiles',
+  'contact.send': 'contact_sharing',
+  'themes.manage': 'themes',
+  'analytics.view': 'analytics',
+  'analytics.filterByCompany': null,
+  'audit.view': null,
+  'account.manage': null,
+  'platform.diagnostics': null,
+};
+
+/**
+ * O que é preciso saber para decidir uma permissão. O utilizador da sessão satisfaz esta forma, por isso
+ * nos sítios onde há sessão escreve-se `can(user, 'cards.view')`.
+ *
+ * Os serviços são sempre os da sessão, resolvidos no servidor a partir de `app.company_services`: um
+ * pedido do cliente nunca os traz.
+ */
+export interface AccessContext {
+  role: Role;
+  services: readonly Service[];
 }
 
-export function permissionsOf(role: Role): readonly Permission[] {
+/**
+ * Verdadeiro se o papel concede a permissão **e** a organização contratou o serviço de que ela depende.
+ *
+ * O `platform_admin` está isento da interseção, e isso é o modelo e não uma exceção de conveniência: um
+ * serviço é um contrato entre a plataforma e um cliente, e o operador não é cliente de si próprio — não tem
+ * organização, logo nunca teria serviço nenhum. Sem a isenção, as estatísticas da plataforma
+ * (`analytics.view`) desapareciam para quem a opera. A isenção é estreita porque a matriz é estreita: o
+ * operador não tem nenhuma permissão sobre cartões, perfis, temas ou envio de contacto, e é a matriz que o
+ * garante. É da mesma família do `or current_setting('app.is_platform_admin')` das políticas RLS, que a
+ * T-BE-27 (acesso delegado) vai rever — quando isso acontecer, este ponto também deve ser revisto.
+ */
+export function can(access: AccessContext, permission: Permission): boolean {
+  if (!MATRIX[access.role].includes(permission)) return false;
+  if (access.role === 'platform_admin') return true;
+  const service = PERMISSION_SERVICE[permission];
+  return service === null || access.services.includes(service);
+}
+
+/** Permissões efetivas: as do papel que os serviços contratados deixam passar. */
+export function permissionsOf(access: AccessContext): readonly Permission[] {
+  return MATRIX[access.role].filter((permission) => can(access, permission));
+}
+
+/** Permissões que o papel concede, antes da interseção com os serviços. Para testes e documentação. */
+export function permissionsOfRole(role: Role): readonly Permission[] {
   return MATRIX[role];
+}
+
+/** Serviços de que um papel precisa para usar tudo o que lhe é concedido. */
+export function servicesOfRole(role: Role): readonly Service[] {
+  const services = new Set<Service>();
+  for (const permission of MATRIX[role]) {
+    const service = PERMISSION_SERVICE[permission];
+    if (service !== null) services.add(service);
+  }
+  return [...services];
 }
 
 export function requiresMfa(role: Role): boolean {

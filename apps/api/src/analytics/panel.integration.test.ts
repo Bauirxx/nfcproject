@@ -12,6 +12,7 @@ import type { MembersService } from '../members/members.service';
 import type { UploadsService } from '../uploads/uploads.service';
 import type { AuditService } from '../audit/audit.service';
 import { AnalyticsService, REPORT_TIME_ZONE } from './analytics.service';
+import { SERVICES } from '@nfc-business/shared/constants';
 
 const enabled = process.env.DB_INTEGRATION === '1';
 if (enabled) {
@@ -22,7 +23,7 @@ if (enabled) {
   }
 }
 
-const base = { mfaEnabled: true, mfaRequired: true, companyName: null, name: 'Teste', email: 't@exemplo.test' };
+const base = { services: [...SERVICES], mfaEnabled: true, mfaRequired: true, companyName: null, name: 'Teste', email: 't@exemplo.test' };
 const platformAdmin: SessionUser = { ...base, id: '00000000-0000-0000-0000-000000000001', role: 'platform_admin', companyId: null };
 const adminA: SessionUser = { ...base, id: '00000000-0000-0000-0000-00000000000a', role: 'company_admin', companyId: 'co_it_a' };
 const adminB: SessionUser = { ...base, id: '00000000-0000-0000-0000-00000000000b', role: 'company_admin', companyId: 'co_it_b' };

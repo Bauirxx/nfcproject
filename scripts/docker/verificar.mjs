@@ -697,6 +697,107 @@ try {
   igual(registoKind?.action, 'company.kind_changed', 'a mudança de tipo tem ação própria na auditoria (regra 11)');
   // Os dois valores (`from`/`to`) ficam em `metadata`, que o contrato da auditoria não devolve ao cliente:
   // isso verifica-se na base de dados, no bloco 10 do `docker-verificar.sh`.
+
+  // ------------------------------------------------------------------------------------------------
+  secao('10. Serviços contratados por organização (T-BE-25)');
+
+  // Ponto de partida: a empresa A tem tudo contratado e o editor dela gere cartões.
+  const sessaoEditorAntes = await editor.sessao();
+  certo(
+    (sessaoEditorAntes.user?.services ?? []).includes('cards'),
+    'a sessão do cliente diz que serviços a organização contratou',
+  );
+  const cartoesAntes = await editor.pedir('/api/cards');
+  igual(cartoesAntes.status, 200, 'e com o serviço contratado, gere cartões');
+  const quantosCartoes = (cartoesAntes.dados?.items ?? []).length;
+
+  // O operador tira o serviço de cartões à empresa A. A lista substitui a anterior por inteiro.
+  const semCartoes = await plataforma.pedir(`/api/companies/${empresaA}`, {
+    metodo: 'PATCH',
+    corpo: { services: ['profiles', 'contact_sharing', 'analytics', 'themes'] },
+  });
+  igual(semCartoes.status, 200, 'o operador tira um serviço a um cliente');
+  certo(!(semCartoes.dados?.services ?? []).includes('cards'), 'e o recurso deixa de o listar');
+
+  // O efeito é imediato na sessão que já estava aberta: os serviços são lidos a cada pedido, da base de
+  // dados, e não guardados no cookie. Sem isto, tirar um serviço só valeria depois de o cliente sair.
+  const cartoesDepois = await editor.pedir('/api/cards');
+  igual(cartoesDepois.status, 403, 'a sessão já aberta perde o acesso no pedido seguinte');
+  igual(
+    cartoesDepois.dados?.error?.code,
+    'service_not_contracted',
+    'e o código distingue o contrato em falta de uma recusa do papel',
+  );
+  const sessaoEditorDepois = await editor.sessao();
+  certo(!(sessaoEditorDepois.user?.services ?? []).includes('cards'), 'a sessão também deixa de o listar');
+
+  // O que não depende de serviço nenhum continua a funcionar: só desaparece o que é serviço.
+  igual((await editor.pedir('/api/profiles')).status, 200, 'o que continua contratado não é afetado');
+  igual((await editor.pedir('/api/auth/session')).status, 200, 'e a sessão em si nunca depende de contratos');
+
+  // Um cliente não se contrata a si próprio: só o operador escreve contratos (RLS e papel).
+  const autoContrato = await editor.pedir(`/api/companies/${empresaA}`, {
+    metodo: 'PATCH',
+    corpo: { services: ['profiles', 'cards', 'contact_sharing', 'analytics', 'themes'] },
+  });
+  igual(autoContrato.status, 403, 'o cliente não se contrata serviços a si próprio');
+  certo(
+    !(await editor.sessao()).user?.services?.includes('cards'),
+    'e a tentativa não mudou nada',
+  );
+
+  // A mudança de contrato fica em auditoria, com ação própria (regra 11).
+  const auditoriaServicos = await plataforma.pedir('/api/audit?action=company.services_changed&pageSize=5');
+  igual(
+    (auditoriaServicos.dados?.items ?? [])[0]?.action,
+    'company.services_changed',
+    'a mudança de serviços tem ação própria na auditoria',
+  );
+
+  // Reversível e não destrutiva: devolver o serviço devolve o acesso, e os cartões continuam todos lá.
+  const reposto = await plataforma.pedir(`/api/companies/${empresaA}`, {
+    metodo: 'PATCH',
+    corpo: { services: ['profiles', 'cards', 'contact_sharing', 'analytics', 'themes'] },
+  });
+  igual(reposto.status, 200, 'o operador devolve o serviço');
+  const cartoesRepostos = await editor.pedir('/api/cards');
+  igual(cartoesRepostos.status, 200, 'e o acesso volta no pedido seguinte');
+  igual(
+    (cartoesRepostos.dados?.items ?? []).length,
+    quantosCartoes,
+    'com os mesmos cartões: tirar um serviço nunca apagou dados',
+  );
+
+  // Criar uma organização já com um contrato restrito, em vez de a corrigir a seguir.
+  const soPerfis = await plataforma.pedir('/api/companies', {
+    metodo: 'POST',
+    corpo: {
+      name: `${PREFIXO_EMPRESA} SoPerfis ${SUFIXO}`,
+      contactEmail: `soperfis.${SUFIXO}@exemplo.test`,
+      adminEmail: `admin.soperfis.${SUFIXO}@exemplo.test`,
+      brand: marca,
+      services: ['profiles'],
+    },
+  });
+  igual(soPerfis.status, 201, 'uma organização pode nascer só com o que contratou');
+  igual(JSON.stringify(soPerfis.dados?.services), '["profiles"]', 'e fica só com esse serviço');
+  const contaSoPerfis = await contaPorEmail(`admin.soperfis.${SUFIXO}@exemplo.test`);
+  if (contaSoPerfis) criadas.push(contaSoPerfis.id);
+
+  // E sem indicar serviços continua a nascer completa: um cliente antigo da API não cria clientes mutilados.
+  const completa = await plataforma.pedir('/api/companies', {
+    metodo: 'POST',
+    corpo: {
+      name: `${PREFIXO_EMPRESA} Completa ${SUFIXO}`,
+      contactEmail: `completa.${SUFIXO}@exemplo.test`,
+      adminEmail: `admin.completa.${SUFIXO}@exemplo.test`,
+      brand: marca,
+    },
+  });
+  igual(completa.status, 201, 'sem indicar serviços, a organização nasce completa');
+  igual((completa.dados?.services ?? []).length, 5, 'com os cinco serviços por omissão');
+  const contaCompleta = await contaPorEmail(`admin.completa.${SUFIXO}@exemplo.test`);
+  if (contaCompleta) criadas.push(contaCompleta.id);
 } catch (erro) {
   if (erro instanceof LimiteAtingido) {
     await limpar();

@@ -9,6 +9,7 @@ import { DatabaseService } from '../database/database.service';
 import { EmailService } from '../email/email.service';
 import { PublicCardService } from '../public/public-card.service';
 import { ContactSendingService } from './contact-sending.service';
+import { SERVICES } from '@nfc-business/shared/constants';
 
 const enabled = process.env.DB_INTEGRATION === '1';
 if (enabled) {
@@ -19,7 +20,7 @@ if (enabled) {
   }
 }
 
-const base = { mfaEnabled: false, mfaRequired: false, companyName: null, name: 'Teste', email: 't@exemplo.test' };
+const base = { services: [...SERVICES], mfaEnabled: false, mfaRequired: false, companyName: null, name: 'Teste', email: 't@exemplo.test' };
 const editorA: SessionUser = { ...base, id: '00000000-0000-0000-0000-0000000000fa', role: 'company_editor', companyId: 'co_its_a' };
 const adminB: SessionUser = { ...base, id: '00000000-0000-0000-0000-0000000000fb', role: 'company_admin', companyId: 'co_its_b', mfaEnabled: true, mfaRequired: true };
 const share = (profileId: string) => ({

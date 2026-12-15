@@ -1,8 +1,11 @@
 import { z } from 'zod';
-import { ROLES } from '../constants';
+import { ROLES, SERVICES } from '../constants';
 import { dateTimeSchema, emailSchema, idSchema, passwordSchema, personNameSchema } from './common';
 
 export const roleSchema = z.enum(ROLES);
+
+/** Serviço contratado por uma organização (T-BE-25). */
+export const serviceSchema = z.enum(SERVICES);
 
 export const sessionUserSchema = z.object({
   id: idSchema,
@@ -11,6 +14,13 @@ export const sessionUserSchema = z.object({
   role: roleSchema,
   companyId: idSchema.nullable(),
   companyName: z.string().nullable(),
+  /**
+   * Serviços contratados pela organização da sessão (T-BE-25), lidos no servidor a partir de
+   * `app.company_services`. A interface usa-os para esconder o que o cliente não contratou; quem decide é
+   * sempre o backend. Vazio para o `platform_admin`, que não contrata serviços a si mesmo — as permissões
+   * dele não dependem de nenhum.
+   */
+  services: z.array(serviceSchema),
   mfaEnabled: z.boolean(),
   /** Verdadeiro para administradores: sem MFA configurado, a interface obriga à configuração. */
   mfaRequired: z.boolean(),

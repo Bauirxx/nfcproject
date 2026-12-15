@@ -10,6 +10,7 @@ import type { AuthIdentity, ResolvedSession } from '../common/session-user';
 import { loadEnv } from '../config/env';
 import type { SignInResult, SupabaseAuthService } from '../supabase/supabase-auth.service';
 import { AuthController } from './auth.controller';
+import { SERVICES } from '@nfc-business/shared/constants';
 
 const breached = vi.hoisted(() => ({ value: false }));
 vi.mock('../common/breached-password', () => ({ isBreachedPassword: vi.fn(async () => breached.value) }));
@@ -30,6 +31,7 @@ const user: SessionUser = {
   role: 'platform_admin',
   companyId: null,
   companyName: null,
+  services: [...SERVICES],
   mfaEnabled: false,
   mfaRequired: true,
 };

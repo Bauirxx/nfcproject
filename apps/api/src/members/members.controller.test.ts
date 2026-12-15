@@ -9,6 +9,7 @@ import type { DatabaseService, Queryable } from '../database/database.service';
 import type { SupabaseAdminService } from '../supabase/supabase-admin.service';
 import { MembersController } from './members.controller';
 import { MembersService, type MemberRow } from './members.service';
+import { SERVICES } from '@nfc-business/shared/constants';
 
 const admin: SessionUser = {
   id: 'admin-1',
@@ -17,6 +18,7 @@ const admin: SessionUser = {
   role: 'company_admin',
   companyId: 'co_a',
   companyName: 'ACME',
+  services: [...SERVICES],
   mfaEnabled: true,
   mfaRequired: true,
 };
@@ -38,6 +40,7 @@ const platformAdmin: SessionUser = {
   role: 'platform_admin',
   companyId: null,
   companyName: null,
+  services: [...SERVICES],
   mfaEnabled: true,
   mfaRequired: true,
 };

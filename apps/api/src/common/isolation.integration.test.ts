@@ -23,6 +23,7 @@ import type { ImageProcessorService } from '../uploads/image-processor.service';
 import { UploadsService } from '../uploads/uploads.service';
 import type { AuthedRequest } from './auth.guard';
 import type { SessionUser } from './session-user';
+import { SERVICES } from '@nfc-business/shared/constants';
 
 const enabled = process.env.DB_INTEGRATION === '1';
 if (enabled) {
@@ -35,7 +36,7 @@ if (enabled) {
 
 const A = 'co_iso_a';
 const B = 'co_iso_b';
-const base = { mfaEnabled: true, mfaRequired: true, companyName: null, name: 'Teste', email: 't@exemplo.test' };
+const base = { services: [...SERVICES], mfaEnabled: true, mfaRequired: true, companyName: null, name: 'Teste', email: 't@exemplo.test' };
 const adminA: SessionUser = { ...base, id: '00000000-0000-0000-0000-0000000001aa', role: 'company_admin', companyId: A };
 const adminB: SessionUser = { ...base, id: '00000000-0000-0000-0000-0000000001bb', role: 'company_admin', companyId: B };
 const req = (user: SessionUser) => ({ user }) as unknown as AuthedRequest;

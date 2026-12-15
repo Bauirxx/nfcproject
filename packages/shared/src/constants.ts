@@ -10,6 +10,15 @@ export type MemberRole = (typeof MEMBER_ROLES)[number];
 /** MFA TOTP obrigatório (CLAUDE.md, regra 1). */
 export const MFA_REQUIRED_ROLES: readonly Role[] = ['platform_admin', 'company_admin'];
 
+/**
+ * Serviços que uma organização pode contratar (T-BE-25). O papel diz o que a pessoa pode fazer; o serviço
+ * diz o que a organização comprou. A permissão efetiva é a interseção dos dois, resolvida no servidor a
+ * partir da sessão. Esta lista é o espelho da tabela `app.services`, onde ficam os contratos de cada
+ * cliente: tirar ou dar um serviço a um cliente é uma linha na base de dados, não um deploy.
+ */
+export const SERVICES = ['profiles', 'cards', 'contact_sharing', 'analytics', 'themes'] as const;
+export type Service = (typeof SERVICES)[number];
+
 export const CARD_STATUSES = ['active', 'inactive', 'lost', 'blocked'] as const;
 export type CardStatus = (typeof CARD_STATUSES)[number];
 
@@ -119,6 +128,7 @@ export const AUDIT_ACTIONS = [
   'company.updated',
   'company.status_changed',
   'company.kind_changed',
+  'company.services_changed',
   'member.invited',
   'member.role_changed',
   'member.removed',

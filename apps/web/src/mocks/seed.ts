@@ -2,6 +2,7 @@
 // as datas são relativas ao instante dado e os tokens vêm de um gerador com semente fixa.
 import {
   DEFAULT_THEME,
+  SERVICES,
   type AuditAction,
   type CardHistoryAction,
   type CardStatus,
@@ -13,7 +14,7 @@ import { MOCK_TOKENS, MOCK_USERS } from './credentials';
 import type { DbAuditEntry, DbCard, DbCardHistoryEntry, DbProfile, DbShare, DbUser, MockDb } from './db';
 
 /** Muda sempre que a forma dos dados muda: os dados guardados com outra versão são substituídos. */
-export const DB_VERSION = 2;
+export const DB_VERSION = 3;
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -370,6 +371,7 @@ export function createSeed(now: number): MockDb {
         brand: { primaryColor: '#1e40af', accentColor: '#0f766e' },
         kind: 'company',
         status: 'active',
+        services: [...SERVICES],
         createdAt: ago(380),
       },
       {
@@ -380,6 +382,7 @@ export function createSeed(now: number): MockDb {
         brand: { primaryColor: '#9a3412', accentColor: '#1d4ed8' },
         kind: 'company',
         status: 'active',
+        services: [...SERVICES],
         createdAt: ago(25),
       },
     ],

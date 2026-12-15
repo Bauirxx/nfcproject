@@ -33,6 +33,8 @@ const byCode: Record<string, string> = {
   already_member: 'Já existe um membro ou convite com este email.',
   last_admin: 'A empresa tem de manter pelo menos um administrador.',
   individual_single_member: 'Um cliente particular tem um único membro. Para ter equipa, passe a organização a empresa.',
+  /** T-BE-25: o papel chega, o que falta é o serviço estar contratado. */
+  service_not_contracted: 'Este serviço não faz parte dos serviços contratados pela sua organização.',
   invalid_transition: 'O estado atual do cartão não permite esta ação.',
   mfa_required_for_role: 'Os administradores não podem desativar a verificação em dois passos.',
   mfa_not_enabled: 'Esta pessoa não tem a verificação em dois passos ativa: não há nada a repor.',

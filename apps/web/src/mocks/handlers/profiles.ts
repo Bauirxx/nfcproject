@@ -10,7 +10,7 @@ import {
 } from '@nfc-business/shared/schemas';
 import { isSlug } from '@nfc-business/shared/validators';
 import { nextId, type DbProfile, type DbUser, type MockDb } from '../db';
-import { activeCardOf, companyName, isoNow, recordAudit } from '../domain';
+import { accessOf, activeCardOf, companyName, isoNow, recordAudit } from '../domain';
 import { fail, json, paginate, readBody, readQuery, requireCompany, requirePermission, route } from './http';
 import { consumeUpload } from './uploads';
 
@@ -100,7 +100,7 @@ export const profileHandlers: HttpHandler[] = [
     const companyId = requireCompany(actor);
     const body = await readBody(request, profileCreateRequestSchema);
     // Só company_admin atribui o dono (P-10).
-    if (body.ownerUserId !== undefined && !can(actor.role, 'profiles.assignOwner')) fail(403, 'forbidden');
+    if (body.ownerUserId !== undefined && !can(accessOf(db, actor), 'profiles.assignOwner')) fail(403, 'forbidden');
     const owner = body.ownerUserId ? companyUserOr404(db, companyId, body.ownerUserId) : null;
     const now = isoNow();
     const profile: DbProfile = {
@@ -136,8 +136,8 @@ export const profileHandlers: HttpHandler[] = [
     const body = await readBody(request, profileUpdateRequestSchema);
 
     // Autorizações antes de qualquer alteração: dono só por company_admin (P-10), tema só por quem gere temas (P-03).
-    if (body.ownerUserId !== undefined && !can(actor.role, 'profiles.assignOwner')) fail(403, 'forbidden');
-    if (body.theme !== undefined && !can(actor.role, 'themes.manage')) fail(403, 'forbidden');
+    if (body.ownerUserId !== undefined && !can(accessOf(db, actor), 'profiles.assignOwner')) fail(403, 'forbidden');
+    if (body.theme !== undefined && !can(accessOf(db, actor), 'themes.manage')) fail(403, 'forbidden');
     const owner = body.ownerUserId ? companyUserOr404(db, profile.companyId, body.ownerUserId) : null;
 
     if (body.photoFileId === null) profile.photoUrl = null;

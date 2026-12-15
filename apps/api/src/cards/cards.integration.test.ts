@@ -10,6 +10,7 @@ import type { SessionUser } from '../common/session-user';
 import { loadEnv } from '../config/env';
 import { DatabaseService } from '../database/database.service';
 import { CardsController } from './cards.controller';
+import { SERVICES } from '@nfc-business/shared/constants';
 
 const enabled = process.env.DB_INTEGRATION === '1';
 if (enabled) {
@@ -20,7 +21,7 @@ if (enabled) {
   }
 }
 
-const base = { mfaEnabled: true, mfaRequired: true, companyName: null, name: 'Editor', email: 'e@exemplo.test' };
+const base = { services: [...SERVICES], mfaEnabled: true, mfaRequired: true, companyName: null, name: 'Editor', email: 'e@exemplo.test' };
 const editorA: SessionUser = { ...base, id: '00000000-0000-0000-0000-0000000000ca', role: 'company_editor', companyId: 'co_itc_a', mfaRequired: false };
 const adminB: SessionUser = { ...base, id: '00000000-0000-0000-0000-0000000000cb', role: 'company_admin', companyId: 'co_itc_b' };
 const owner: SessionUser = { ...base, id: '00000000-0000-0000-0000-0000000000cc', role: 'profile_owner', companyId: 'co_itc_a', mfaRequired: false };

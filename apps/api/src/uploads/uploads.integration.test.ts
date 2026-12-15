@@ -17,6 +17,7 @@ import { SupabaseAdminService } from '../supabase/supabase-admin.service';
 import { fakeStorage } from '../test/integration';
 import { ImageProcessorService } from './image-processor.service';
 import { PUBLIC_BUCKET, QUARANTINE_BUCKET, UploadsService } from './uploads.service';
+import { SERVICES } from '@nfc-business/shared/constants';
 
 const enabled = process.env.DB_INTEGRATION === '1';
 if (enabled) {
@@ -34,6 +35,7 @@ const platform: SessionUser = {
   role: 'platform_admin',
   companyId: null,
   companyName: null,
+  services: [...SERVICES],
   mfaEnabled: true,
   mfaRequired: true,
 };

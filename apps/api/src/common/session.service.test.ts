@@ -31,22 +31,29 @@ interface MirrorRow {
 
 function setup(
   identity: AuthIdentity | null,
-  options: { mirror?: MirrorRow | null; companyName?: string | null; configured?: boolean } = {},
+  options: {
+    mirror?: MirrorRow | null;
+    companyName?: string | null;
+    /** Serviços contratados devolvidos pela segunda consulta (T-BE-25). */
+    services?: string[] | null;
+    configured?: boolean;
+  } = {},
 ) {
   const {
     mirror = { role: 'company_editor', company_id: 'co_acme', name: 'Edu', company_status: 'active' },
     companyName = 'ACME',
+    services = ['profiles', 'cards'],
   } = options;
   const supabase = { getUser: vi.fn(async () => identity) } as unknown as SupabaseAuthService;
   const contexts: DbContext[] = [];
   const withContext = vi.fn(async (ctx: DbContext, work: (db: Queryable) => Promise<unknown>) => {
     contexts.push(ctx);
     // A primeira chamada é a leitura do espelho (SELECT role, company_id, name from app.users);
-    // a segunda é a leitura do nome da empresa (SELECT name from app.companies).
+    // a segunda é a leitura da organização (nome e serviços contratados).
     const first = contexts.length === 1;
     const query: Queryable['query'] = vi.fn(async () => {
       if (first) return { rows: mirror ? [mirror] : [] } as never;
-      return { rows: companyName ? [{ name: companyName }] : [] } as never;
+      return { rows: companyName ? [{ name: companyName, services }] : [] } as never;
     }) as never;
     return work({ query });
   });
@@ -80,10 +87,11 @@ describe('SessionService', () => {
       role: 'company_editor',
       companyId: 'co_acme',
       companyName: 'ACME',
+      services: ['profiles', 'cards'],
       mfaEnabled: false,
       mfaRequired: false,
     });
-    // Duas transações: a primeira põe `app.user_id` (lê o espelho); a segunda lê o nome da empresa.
+    // Duas transações: a primeira põe `app.user_id` (lê o espelho); a segunda lê a organização.
     expect(contexts).toEqual([
       { companyId: null, userId: 'u1', isPlatformAdmin: false },
       { companyId: 'co_acme', userId: 'u1', isPlatformAdmin: false },
@@ -126,6 +134,35 @@ describe('SessionService', () => {
     );
     const session = await service.resolve(requestWithCookie(`nfc_access=${TOKEN_AAL1}`));
     expect(session?.user).toMatchObject({ role: 'platform_admin', companyId: null });
+  });
+
+  // T-BE-25: os serviços contratados decidem permissões, por isso valem as mesmas regras da sessão.
+  it('um serviço que o código não conhece é ignorado', async () => {
+    const { service } = setup(editor, { services: ['cards', 'servico_inventado'] });
+    const session = await service.resolve(requestWithCookie(`nfc_access=${TOKEN_AAL1}`));
+    expect(session?.user.services).toEqual(['cards']);
+  });
+
+  it('se a leitura da organização falhar, a sessão fica sem serviços (negar por defeito)', async () => {
+    const supabase = { getUser: vi.fn(async () => editor) } as unknown as SupabaseAuthService;
+    let call = 0;
+    const withContext = vi.fn(async (_ctx: DbContext, work: (db: Queryable) => Promise<unknown>) => {
+      call += 1;
+      // O espelho lê-se; a leitura da organização rebenta.
+      if (call > 1) throw new Error('rede');
+      const query: Queryable['query'] = vi.fn(async () => ({
+        rows: [{ role: 'company_editor', company_id: 'co_acme', name: 'Edu', company_status: 'active' }],
+      })) as never;
+      return work({ query });
+    });
+    const database = { configured: true, withContext } as unknown as DatabaseService;
+    const session = await new SessionService(supabase, database).resolve(
+      requestWithCookie(`nfc_access=${TOKEN_AAL1}`),
+    );
+    // A sessão existe — quem falhou não foi a autenticação —, mas sem serviços não passa nada que dependa
+    // deles: uma falha de leitura tira acesso em vez de o dar.
+    expect(session?.user.services).toEqual([]);
+    expect(session?.user.companyName).toBeNull();
   });
 
   it('administrador sem MFA: sessão válida mas só para configurar o MFA', async () => {

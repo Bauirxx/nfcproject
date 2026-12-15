@@ -1,6 +1,6 @@
 // Regras de domínio partilhadas pelos handlers da API simulada.
-import type { AuditAction, MemberRole } from '@nfc-business/shared/constants';
-import { requiresMfa } from '@nfc-business/shared/permissions';
+import type { AuditAction, MemberRole, Service } from '@nfc-business/shared/constants';
+import { requiresMfa, type AccessContext } from '@nfc-business/shared/permissions';
 import type { SessionUser } from '@nfc-business/shared/schemas';
 import { nextId, randomToken, type DbCard, type DbUser, type MockDb } from './db';
 
@@ -23,6 +23,20 @@ export function companyName(db: MockDb, companyId: string | null): string | null
   return db.companies.find((company) => company.id === companyId)?.name ?? null;
 }
 
+/**
+ * Serviços contratados pela organização (T-BE-25). Sem organização — o `platform_admin` — a lista é vazia,
+ * como no backend: nenhuma permissão dele depende de um serviço.
+ */
+export function servicesOf(db: MockDb, companyId: string | null): Service[] {
+  if (companyId === null) return [];
+  return db.companies.find((company) => company.id === companyId)?.services ?? [];
+}
+
+/** Contexto de decisão de permissões: papel da sessão e serviços da organização dela. */
+export function accessOf(db: MockDb, user: DbUser): AccessContext {
+  return { role: user.role, services: servicesOf(db, user.companyId) };
+}
+
 export function toSessionUser(db: MockDb, user: DbUser): SessionUser {
   return {
     id: user.id,
@@ -31,6 +45,7 @@ export function toSessionUser(db: MockDb, user: DbUser): SessionUser {
     role: user.role,
     companyId: user.companyId,
     companyName: companyName(db, user.companyId),
+    services: servicesOf(db, user.companyId),
     mfaEnabled: user.totpSecret !== null,
     mfaRequired: requiresMfa(user.role),
   };

@@ -20,6 +20,7 @@ import {
   type CompanyStatus,
   type CompanyUpdateRequest,
 } from '@nfc-business/shared/schemas';
+import { SERVICES, type Service } from '@nfc-business/shared/constants';
 import { isHexColor } from '@nfc-business/shared/validators';
 import { AuditService } from '../audit/audit.service';
 import { auditActorOf, dbContextOf, requirePermission } from '../common/access';
@@ -32,6 +33,8 @@ import { UploadsService } from '../uploads/uploads.service';
 /** Marca usada quando a empresa ainda não tem uma guardada (mesma da API simulada). */
 export const DEFAULT_BRAND = { primaryColor: '#1e40af', accentColor: '#0f766e' } as const;
 
+const SERVICE_SET = new Set<string>(SERVICES);
+
 interface CompanyRow {
   id: string;
   name: string;
@@ -40,6 +43,7 @@ interface CompanyRow {
   brand: unknown;
   kind: string;
   status: string;
+  services: string[] | null;
   created_at: Date;
   cards_count: number;
   members_count: number;
@@ -47,7 +51,9 @@ interface CompanyRow {
 
 const SELECT = `select c.id, c.name, c.contact_email, c.logo_url, c.brand, c.kind, c.status, c.created_at,
   (select count(*)::int from app.cards k where k.company_id = c.id) as cards_count,
-  (select count(*)::int from app.users u where u.company_id = c.id) as members_count
+  (select count(*)::int from app.users u where u.company_id = c.id) as members_count,
+  (select coalesce(array_agg(cs.service order by cs.service), '{}')
+     from app.company_services cs where cs.company_id = c.id) as services
   from app.companies c`;
 
 export function toCompany(row: CompanyRow): Company {
@@ -58,6 +64,8 @@ export function toCompany(row: CompanyRow): Company {
   const status: CompanyStatus = row.status === 'inactive' ? 'inactive' : 'active';
   // Mesmo critério para o `kind`: desconhecido lê-se como `company`, o valor por omissão da coluna.
   const kind: CompanyKind = row.kind === 'individual' ? 'individual' : 'company';
+  // Um serviço que a base de dados tenha e esta versão do código não conheça é ignorado (T-BE-25).
+  const services = (row.services ?? []).filter((service): service is Service => SERVICE_SET.has(service));
   return {
     id: row.id,
     name: row.name,
@@ -69,6 +77,7 @@ export function toCompany(row: CompanyRow): Company {
     },
     kind,
     status,
+    services,
     cardsCount: row.cards_count,
     membersCount: row.members_count,
     createdAt: row.created_at.toISOString(),
@@ -123,6 +132,15 @@ export class CompaniesController {
         [body.name, body.contactEmail, JSON.stringify(body.brand), logoUrl, body.kind],
       );
       const id = inserted.rows[0]!.id;
+      // Serviços contratados (T-BE-25). Sem lista no pedido ficam os que a tabela marca por omissão: é o
+      // mesmo que as organizações já existentes têm, por isso quem não conhece o campo não cria clientes
+      // mutilados. A mesma consulta serve os dois casos, sempre parametrizada.
+      await db.query(
+        `insert into app.company_services (company_id, service)
+         select $1, s.slug from app.services s
+          where ($2::text[] is null and s.default_contracted) or s.slug = any($2::text[])`,
+        [id, body.services ?? null],
+      );
       await this.members.invite(db, adminEmail, 'company_admin', id);
       return this.findOr404(db, id);
     });
@@ -180,13 +198,33 @@ export class CompaniesController {
           body.kind ?? null,
         ],
       );
-      return { company: await this.findOr404(db, id), before: { status: current.status, kind: current.kind } };
+      // Serviços contratados (T-BE-25): a lista substitui a anterior por inteiro. Omitida, não se toca nos
+      // contratos — editar o nome de um cliente não lhe pode mudar o que contratou.
+      if (body.services !== undefined) {
+        await db.query('delete from app.company_services where company_id = $1 and service <> all($2::text[])', [
+          id,
+          body.services,
+        ]);
+        await db.query(
+          `insert into app.company_services (company_id, service)
+           select $1, unnest($2::text[]) on conflict (company_id, service) do nothing`,
+          [id, body.services],
+        );
+      }
+      return {
+        company: await this.findOr404(db, id),
+        before: { status: current.status, kind: current.kind, services: current.services },
+      };
     });
-    // Mudanças de estado (T-BE-21) e de tipo de organização (T-BE-24) têm auditoria própria, com os dois
-    // valores nos metadados. Se ambas mudarem, ficam as duas: um registo que juntasse as duas perderia qual.
+    // Mudanças de estado (T-BE-21), de tipo de organização (T-BE-24) e de serviços contratados (T-BE-25) têm
+    // auditoria própria, com os valores nos metadados. Se mudarem várias, ficam todas: um registo que as
+    // juntasse perderia qual.
     const actor = { ...auditActorOf(user), companyId: company.id };
     const statusChanged = company.status !== before.status;
     const kindChanged = company.kind !== before.kind;
+    const added = company.services.filter((service) => !before.services.includes(service));
+    const removed = before.services.filter((service) => !company.services.includes(service));
+    const servicesChanged = added.length > 0 || removed.length > 0;
     if (statusChanged) {
       await this.audit.record({
         action: 'company.status_changed',
@@ -203,7 +241,16 @@ export class CompaniesController {
         metadata: { from: before.kind, to: company.kind },
       });
     }
-    if (!statusChanged && !kindChanged) {
+    if (servicesChanged) {
+      await this.audit.record({
+        action: 'company.services_changed',
+        actor,
+        target: company.name,
+        // Os metadados da auditoria são valores simples: as listas vão como texto separado por vírgulas.
+        metadata: { added: added.join(','), removed: removed.join(',') },
+      });
+    }
+    if (!statusChanged && !kindChanged && !servicesChanged) {
       await this.audit.record({ action: 'company.updated', actor, target: company.name });
     }
     return company;

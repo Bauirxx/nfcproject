@@ -32,6 +32,7 @@ const user = {
   role: 'company_admin',
   companyId: 'c1',
   companyName: 'Acme',
+  services: ['profiles', 'cards'],
   mfaEnabled: true,
   mfaRequired: true,
 };

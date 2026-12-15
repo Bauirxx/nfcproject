@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import type { AuthedRequest } from '../common/auth.guard';
 import { type Env } from '../config/env';
 import { DiagnosticsController } from './diagnostics.controller';
+import { SERVICES } from '@nfc-business/shared/constants';
 
 function controller(hops = 3): DiagnosticsController {
   return new DiagnosticsController({ TRUST_PROXY_HOPS: hops } as Env);
@@ -21,6 +22,7 @@ function utilizador(role: Role): SessionUser {
     role,
     companyId: role === 'platform_admin' ? null : 'co_1234567890',
     companyName: null,
+    services: [...SERVICES],
     mfaEnabled: true,
     mfaRequired: false,
   };

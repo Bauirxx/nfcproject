@@ -332,6 +332,108 @@ check 'public_cards continua a filtrar por cartão e empresa ativos' \
   't'
 
 echo
+echo '13. Serviços contratados (migração 0011; T-BE-25)'
+# 13.1 Catálogo e contratos existem, com as chaves certas.
+check 'app.services existe com os 5 serviços da versão 1' \
+  "$(sql "select count(*) from app.services where slug in ('profiles','cards','contact_sharing','analytics','themes')")" \
+  '5'
+check 'todos entram por omissão numa organização nova' \
+  "$(sql "select count(*) from app.services where default_contracted")" '5'
+check 'app.company_services tem chave primária composta' \
+  "$(sql "select count(*) from pg_constraint where conrelid = 'app.company_services'::regclass and contype = 'p'")" \
+  '1'
+check 'um serviço fora do catálogo é recusado pela chave estrangeira' \
+  "$(psql "$URL" -tAq -c "insert into app.company_services (company_id, service) select id, 'inventado' from app.companies limit 1" 2>&1 | grep -c 'violates foreign key constraint')" \
+  '1'
+
+# 13.2 RLS ativa nas duas tabelas e políticas só para app_backend (regra 3).
+check 'RLS ativa em app.services e app.company_services' \
+  "$(sql "select count(*) from pg_class where relnamespace = 'app'::regnamespace and relname in ('services','company_services') and relrowsecurity")" \
+  '2'
+check 'nenhuma política das tabelas novas aponta a anon ou authenticated' \
+  "$(sql "select count(*) from pg_policies p
+          where p.schemaname = 'app' and p.tablename in ('services','company_services')
+            and (p.roles::text like '%anon%' or p.roles::text like '%authenticated%' or p.roles::text = '{public}')")" \
+  '0'
+
+# 13.3 NÃO DESTRUTIVA: uma organização criada antes da 0011 fica com tudo contratado ao reaplicar.
+psql "$URL" -v ON_ERROR_STOP=1 -q <<'SQL' >/dev/null
+delete from app.company_services where company_id = 'co_t_sv11';
+delete from app.companies where id = 'co_t_sv11';
+insert into app.companies (id, name, contact_email) values ('co_t_sv11', 'Antiga SV11', 'sv11@exemplo.test');
+SQL
+run "$MIGRATIONS/0011_servicos_contratados.sql" >/dev/null
+check 'organização anterior à 0011 fica com todos os serviços' \
+  "$(sql "select count(*) from app.company_services where company_id = 'co_t_sv11'")" '5'
+
+# 13.4 Reaplicar não devolve um serviço que o operador tirou à mão: é o `not exists` do ponto 4.
+psql "$URL" -v ON_ERROR_STOP=1 -q \
+  -c "delete from app.company_services where company_id = 'co_t_sv11' and service = 'analytics'" >/dev/null
+run "$MIGRATIONS/0011_servicos_contratados.sql" >/dev/null
+check 'reaplicar não repõe o serviço retirado ao cliente' \
+  "$(sql "select count(*) from app.company_services where company_id = 'co_t_sv11' and service = 'analytics'")" \
+  '0'
+check 'e os restantes continuam contratados' \
+  "$(sql "select count(*) from app.company_services where company_id = 'co_t_sv11'")" '4'
+
+# 13.5 Isolamento: o backend com o contexto de outra empresa não lê estes contratos.
+OUTRA="$(backend_sql "
+  begin;
+  select set_config('app.company_id', 'co_t_outra', true);
+  select coalesce(string_agg(service, ','), '-') from app.company_services where company_id = 'co_t_sv11';
+  commit;" | tail -1)"
+check 'contratos de outra organização não são lidos' "$OUTRA" '-'
+PROPRIA="$(backend_sql "
+  begin;
+  select set_config('app.company_id', 'co_t_sv11', true);
+  select count(*)::text from app.company_services where company_id = 'co_t_sv11';
+  commit;" | tail -1)"
+check 'os próprios contratos são lidos com o company_id da sessão' "$PROPRIA" '4'
+
+# 13.6 Auto-leitura pelo `app.user_id`, que é como o SessionService lê (sem app.company_id).
+psql "$URL" -v ON_ERROR_STOP=1 -q <<'SQL' >/dev/null
+delete from app.users where id = '00000000-0000-0000-0000-00000000ee11';
+delete from auth.users where id = '00000000-0000-0000-0000-00000000ee11';
+insert into auth.users (id, email, raw_app_meta_data, email_confirmed_at)
+  values ('00000000-0000-0000-0000-00000000ee11', 'u-ee11@exemplo.test',
+          '{"role":"company_admin","company_id":"co_t_sv11"}', now());
+insert into app.users (id, email, role, company_id, status, name)
+  values ('00000000-0000-0000-0000-00000000ee11', 'u-ee11@exemplo.test', 'company_admin', 'co_t_sv11', 'active', 'U EE11');
+SQL
+SELF_SERVICES="$(backend_sql "
+  begin;
+  select set_config('app.user_id', '00000000-0000-0000-0000-00000000ee11', true);
+  select count(*)::text from app.company_services where company_id = 'co_t_sv11';
+  commit;" | tail -1)"
+check 'app.user_id posto: a sessão lê os serviços da sua organização' "$SELF_SERVICES" '4'
+# Mutação de controlo: sem a política de auto-leitura, a sessão ficava sem serviços — e, como a permissão
+# efetiva é papel ∩ serviços, o painel ficava vazio para toda a gente.
+psql "$URL" -v ON_ERROR_STOP=1 -q -c 'drop policy if exists company_services_self_read on app.company_services' >/dev/null
+SELF_NOPOL11="$(backend_sql "
+  begin;
+  select set_config('app.user_id', '00000000-0000-0000-0000-00000000ee11', true);
+  select count(*)::text from app.company_services where company_id = 'co_t_sv11';
+  commit;" | tail -1)"
+check 'sem a política, a sessão não lê serviço nenhum (mutação de controlo)' "$SELF_NOPOL11" '0'
+run "$MIGRATIONS/0011_servicos_contratados.sql" >/dev/null
+
+# 13.7 A ação nova na lista fechada, e a armadilha da ordem outra vez: a secção 12 reaplicou a 0010, que
+# reescreveu a lista sem `company.services_changed`. Reaplicar a 0011 por ordem repõe-na.
+check 'reaplicar a 0011 repõe company.services_changed' "$(acao_na_lista company.services_changed)" 't'
+check 'e company.kind_changed, da 0010, continua na lista' "$(acao_na_lista company.kind_changed)" 't'
+
+# 13.8 Nada do que já estava foi tocado: os cartões em circulação respondem como antes.
+check 'public_cards continua igual depois da 0011' \
+  "$(sql "select pg_get_viewdef('app.public_cards', true) like '%c.status = ''active''%co.status = ''active''%'")" \
+  't'
+psql "$URL" -v ON_ERROR_STOP=1 -q <<'SQL' >/dev/null
+delete from app.users where id = '00000000-0000-0000-0000-00000000ee11';
+delete from auth.users where id = '00000000-0000-0000-0000-00000000ee11';
+delete from app.company_services where company_id = 'co_t_sv11';
+delete from app.companies where id = 'co_t_sv11';
+SQL
+
+echo
 if [ "$FAIL" -eq 0 ]; then
   echo 'Todas as verificações passaram.'
 else

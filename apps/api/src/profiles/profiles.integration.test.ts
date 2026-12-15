@@ -11,6 +11,7 @@ import { DatabaseService } from '../database/database.service';
 import { PublicCardService } from '../public/public-card.service';
 import { ProfilesController } from './profiles.controller';
 import type { UploadsService } from '../uploads/uploads.service';
+import { SERVICES } from '@nfc-business/shared/constants';
 
 const enabled = process.env.DB_INTEGRATION === '1';
 if (enabled) {
@@ -21,7 +22,7 @@ if (enabled) {
   }
 }
 
-const base = { mfaEnabled: true, mfaRequired: true, companyName: null, name: 'Teste', email: 't@exemplo.test' };
+const base = { services: [...SERVICES], mfaEnabled: true, mfaRequired: true, companyName: null, name: 'Teste', email: 't@exemplo.test' };
 const adminA: SessionUser = { ...base, id: '00000000-0000-0000-0000-0000000000da', role: 'company_admin', companyId: 'co_itp_a' };
 const editorA: SessionUser = { ...base, id: '00000000-0000-0000-0000-0000000000db', role: 'company_editor', companyId: 'co_itp_a', mfaRequired: false };
 const ownerA: SessionUser = { ...base, id: '00000000-0000-0000-0000-0000000000dc', role: 'profile_owner', companyId: 'co_itp_a', mfaRequired: false };

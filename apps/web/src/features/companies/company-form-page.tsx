@@ -1,9 +1,11 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { SERVICES } from '@nfc-business/shared/constants';
 import {
   companyKindSchema,
   companyNameSchema,
   emailSchema,
   hexColorSchema,
+  serviceSchema,
   type Company,
 } from '@nfc-business/shared/schemas';
 import { toSafeImageUrl } from '@nfc-business/shared/links';
@@ -35,6 +37,8 @@ const DEFAULT_BRAND = { primaryColor: '#1e40af', accentColor: '#0f766e' };
 
 const commonShape = {
   kind: companyKindSchema,
+  // Serviços contratados (T-BE-25). A lista vazia é válida: um cliente pode não ter nenhum contratado.
+  services: z.array(serviceSchema),
   name: companyNameSchema,
   contactEmail: emailSchema,
   primaryColor: hexColorSchema,
@@ -130,6 +134,8 @@ function CompanyForm({ company }: { company?: Company }) {
     resolver: zodResolver(isEdit ? editSchema : createSchema),
     defaultValues: {
       kind: company?.kind ?? 'company',
+      // Uma organização nova fica com tudo contratado, como a migração 0011 faz às que já existiam.
+      services: company?.services ?? [...SERVICES],
       name: company?.name ?? '',
       contactEmail: company?.contactEmail ?? '',
       adminEmail: '',
@@ -184,6 +190,7 @@ function CompanyForm({ company }: { company?: Company }) {
             contactEmail: values.contactEmail,
             brand,
             kind: values.kind,
+            services: values.services,
             ...(logoFileId === undefined ? {} : { logoFileId }),
           },
           {
@@ -197,6 +204,7 @@ function CompanyForm({ company }: { company?: Company }) {
         create.mutate(
           {
             kind: values.kind,
+            services: values.services,
             name: values.name,
             contactEmail: values.contactEmail,
             // Num particular o campo não é pedido: o backend convida o email de contacto (T-BE-24).
@@ -259,6 +267,33 @@ function CompanyForm({ company }: { company?: Company }) {
           {!isEdit && isIndividual ? (
             <p className="text-xs text-muted-foreground">{companyTexts.fields.adminEmailIndividualHint}</p>
           ) : null}
+        </CardContent>
+      </Card>
+
+      {/* Serviços contratados (T-BE-25): é aqui que o operador decide o que cada cliente tem. */}
+      <Card>
+        <CardHeader>
+          <CardTitle>{companyTexts.fields.services}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <fieldset className="flex flex-col gap-3">
+            <legend className="sr-only">{companyTexts.fields.services}</legend>
+            <p className="text-xs text-muted-foreground">{companyTexts.fields.servicesHint}</p>
+            {SERVICES.map((service) => (
+              <label key={service} className="flex items-start gap-3 text-sm">
+                <input
+                  type="checkbox"
+                  value={service}
+                  className="mt-0.5 size-4 rounded border-input accent-primary"
+                  {...form.register('services')}
+                />
+                <span className="flex flex-col">
+                  <span className="font-medium">{companyTexts.services[service]}</span>
+                  <span className="text-xs text-muted-foreground">{companyTexts.servicesHints[service]}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
         </CardContent>
       </Card>
 

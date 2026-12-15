@@ -2,9 +2,10 @@
 import { delay, http, HttpResponse, type HttpHandler } from 'msw';
 import type { z } from 'zod';
 import type { RateLimitScope } from '@nfc-business/shared/constants';
-import { can, requiresMfa, type Permission } from '@nfc-business/shared/permissions';
+import { can, PERMISSION_SERVICE, permissionsOfRole, requiresMfa, type Permission } from '@nfc-business/shared/permissions';
 import type { Paginated } from '@nfc-business/shared/schemas';
 import { getDb, loadDb, saveDb, type DbUser, type MockDb } from '../db';
+import { servicesOf } from '../domain';
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
 
@@ -105,12 +106,19 @@ export function requireUser(db: MockDb): DbUser {
   return sessionUser(db) ?? fail(401, 'unauthenticated');
 }
 
-/** Sessão válida, MFA configurado quando o papel o exige e permissão do papel. */
+/**
+ * Sessão válida, MFA configurado quando o papel o exige, e permissão do papel ∩ serviços contratados
+ * (T-BE-25). Espelha o `requirePermission` do backend, incluindo a distinção entre os dois códigos de erro.
+ */
 export function requirePermission(db: MockDb, permission: Permission): DbUser {
   const user = requireUser(db);
   if (requiresMfa(user.role) && user.totpSecret === null) fail(403, 'mfa_setup_required');
-  if (!can(user.role, permission)) fail(403, 'forbidden');
-  return user;
+  const access = { role: user.role, services: servicesOf(db, user.companyId) };
+  if (can(access, permission)) return user;
+  const service = PERMISSION_SERVICE[permission];
+  const missingService =
+    permissionsOfRole(user.role).includes(permission) && service !== null && !access.services.includes(service);
+  fail(403, missingService ? 'service_not_contracted' : 'forbidden');
 }
 
 /** A empresa vem sempre da sessão, nunca do pedido (CLAUDE.md, regra 2). */

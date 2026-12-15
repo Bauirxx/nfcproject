@@ -4,7 +4,7 @@ import type { HttpHandler } from 'msw';
 import { can } from '@nfc-business/shared/permissions';
 import { analyticsQuerySchema, type AnalyticsSummary, type AnalyticsTotals } from '@nfc-business/shared/schemas';
 import type { DbCard, DbUser, MockDb } from '../db';
-import { civilDate, counterKey, type Metric } from '../domain';
+import { accessOf, civilDate, counterKey, type Metric } from '../domain';
 import { profileNameOf } from './cards';
 import { fail, json, readQuery, requireCompany, requirePermission, route } from './http';
 import { visibleProfiles } from './profiles';
@@ -85,7 +85,7 @@ export const analyticsHandlers: HttpHandler[] = [
     const days = daysBetween(query.from, query.to);
     if (days.length > MAX_RANGE_DAYS) fail(400, 'invalid_request');
     // O filtro por empresa é só para platform_admin; a empresa dos outros vem sempre da sessão.
-    if (query.companyId !== undefined && !can(user.role, 'analytics.filterByCompany')) fail(403, 'forbidden');
+    if (query.companyId !== undefined && !can(accessOf(db, user), 'analytics.filterByCompany')) fail(403, 'forbidden');
 
     let cards = visibleCards(db, user, query.companyId);
     if (query.cardId !== undefined) {

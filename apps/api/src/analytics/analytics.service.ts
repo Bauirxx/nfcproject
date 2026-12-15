@@ -105,7 +105,7 @@ export class AnalyticsService {
       throw new BadRequestException({ error: { code: 'invalid_request' } });
     }
     // O filtro por empresa é só para platform_admin; a empresa dos outros vem sempre da sessão.
-    if (query.companyId !== undefined && !can(user.role, 'analytics.filterByCompany')) {
+    if (query.companyId !== undefined && !can(user, 'analytics.filterByCompany')) {
       throw new ForbiddenException({ error: { code: 'forbidden' } });
     }
     const ownerId = user.role === 'profile_owner' ? user.id : null;

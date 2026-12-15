@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import { LIMITS, MEMBER_ROLES } from '../constants';
+import { LIMITS, MEMBER_ROLES, SERVICES } from '../constants';
 import { isSingleLineText } from '../validators';
+import { serviceSchema } from './auth';
 import { dateTimeSchema, emailSchema, hexColorSchema, idSchema } from './common';
 
 // Empresas (só platform_admin)
@@ -41,6 +42,8 @@ export const companySchema = z.object({
   brand: companyBrandSchema,
   kind: companyKindSchema,
   status: companyStatusSchema,
+  /** Serviços contratados (T-BE-25). Só o `platform_admin` lê e escreve esta lista. */
+  services: z.array(serviceSchema),
   cardsCount: z.number().int().min(0),
   membersCount: z.number().int().min(0),
   createdAt: dateTimeSchema,
@@ -64,6 +67,12 @@ export const companyCreateRequestSchema = z
     adminEmail: emailSchema.optional(),
     brand: companyBrandSchema,
     logoFileId: idSchema.nullable().optional(),
+    /**
+     * Serviços contratados (T-BE-25). Omitido, a organização fica com os serviços que a tabela
+     * `app.services` marca como `default_contracted` — que é o que todas as organizações criadas até aqui
+     * têm, por isso um cliente antigo da API continua a criar organizações completas.
+     */
+    services: z.array(serviceSchema).max(SERVICES.length).optional(),
   })
   .superRefine((value, ctx) => {
     if (value.kind === 'company' && value.adminEmail === undefined) {
@@ -85,6 +94,12 @@ export const companyUpdateRequestSchema = z.object({
    * `individual` só é aceite enquanto a organização tiver no máximo um membro — o backend verifica.
    */
   kind: companyKindSchema.optional(),
+  /**
+   * Serviços contratados (T-BE-25). A lista substitui a anterior por inteiro: o que não vier aqui deixa de
+   * estar contratado. Omitir o campo não mexe nos contratos. Aceita a lista vazia — um cliente pode ficar
+   * sem nenhum serviço sem perder os dados nem os cartões em circulação.
+   */
+  services: z.array(serviceSchema).max(SERVICES.length).optional(),
 });
 export type CompanyUpdateRequest = z.infer<typeof companyUpdateRequestSchema>;
 

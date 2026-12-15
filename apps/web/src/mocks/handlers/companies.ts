@@ -1,5 +1,6 @@
 // Handlers de empresas da API simulada: só platform_admin (FRONTEND «Empresas»).
 import type { HttpHandler } from 'msw';
+import { SERVICES } from '@nfc-business/shared/constants';
 import { companyCreateRequestSchema, companyUpdateRequestSchema, type Company } from '@nfc-business/shared/schemas';
 import { nextId, type DbCompany, type MockDb } from '../db';
 import { emailTaken, inviteUser, isoNow, recordAudit } from '../domain';
@@ -15,6 +16,7 @@ export function toCompany(db: MockDb, company: DbCompany): Company {
     brand: company.brand,
     kind: company.kind,
     status: company.status,
+    services: company.services,
     cardsCount: db.cards.filter((card) => card.companyId === company.id).length,
     membersCount: db.users.filter((user) => user.companyId === company.id).length,
     createdAt: company.createdAt,
@@ -50,6 +52,8 @@ export const companyHandlers: HttpHandler[] = [
       brand: body.brand,
       kind: body.kind,
       status: 'active',
+      // Sem lista no pedido ficam todos os serviços, como a migração 0011 faz com `default_contracted`.
+      services: body.services ?? [...SERVICES],
       createdAt: isoNow(),
     };
     db.companies.push(company);
@@ -78,9 +82,15 @@ export const companyHandlers: HttpHandler[] = [
     if (body.kind === 'individual' && company.kind !== 'individual' && members > 1) {
       fail(409, 'individual_single_member');
     }
-    // T-BE-21 e T-BE-24: estado e tipo têm auditoria própria; sem mudança nenhuma, é só 'company.updated'.
+    // T-BE-21, T-BE-24 e T-BE-25: estado, tipo e serviços têm auditoria própria; sem mudança nenhuma, é só
+    // 'company.updated'. A lista de serviços substitui a anterior por inteiro; omitida, não mexe nos contratos.
     const nextStatus = body.status !== undefined && body.status !== company.status ? body.status : null;
     const nextKind = body.kind !== undefined && body.kind !== company.kind ? body.kind : null;
+    const nextServices = body.services ?? null;
+    const servicesChanged =
+      nextServices !== null &&
+      (nextServices.length !== company.services.length ||
+        nextServices.some((service) => !company.services.includes(service)));
     if (nextStatus !== null) {
       company.status = nextStatus;
       recordAudit(db, actor, 'company.status_changed', company.name, company.id);
@@ -89,7 +99,11 @@ export const companyHandlers: HttpHandler[] = [
       company.kind = nextKind;
       recordAudit(db, actor, 'company.kind_changed', company.name, company.id);
     }
-    if (nextStatus === null && nextKind === null) {
+    if (servicesChanged && nextServices !== null) {
+      company.services = [...nextServices].sort();
+      recordAudit(db, actor, 'company.services_changed', company.name, company.id);
+    }
+    if (nextStatus === null && nextKind === null && !servicesChanged) {
       recordAudit(db, actor, 'company.updated', company.name, company.id);
     }
     return json(toCompany(db, company));
