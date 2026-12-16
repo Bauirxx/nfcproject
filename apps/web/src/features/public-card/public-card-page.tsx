@@ -31,6 +31,7 @@ import { apiFetch } from '@/shared/api/client';
 import { endpoints } from '@/shared/api/endpoints';
 import { loadSession } from '@/shared/api/session';
 import { publicTexts } from '@/shared/i18n/public';
+import { LeadForm } from './lead-form';
 import { parsePublicCard } from './parse-public-card';
 import { PublicQr } from './public-qr';
 import { recordPublicEvent, type PublicKind } from './public-events';
@@ -399,6 +400,12 @@ function CardView({ kind, id, card }: { kind: PublicKind; id: string; card: Publ
             {shareMessage}
           </p>
         </div>
+
+        {card.leadForm ? (
+          <section className="w-full">
+            <LeadForm kind={kind} id={id} primaryColor={primaryColor} onPrimary={onPrimary} />
+          </section>
+        ) : null}
 
         {ownerProfile ? (
           <section className="flex w-full flex-col items-center gap-3">

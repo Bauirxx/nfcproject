@@ -9,6 +9,7 @@ import { ContactSendingService } from './contact-sending/contact-sending.service
 import { ContactSharesController, UnsubscribeController } from './contact-sending/contact-shares.controller';
 import { DiagnosticsController } from './diagnostics/diagnostics.controller';
 import { CardAssignmentsController, InventoryController } from './inventory/inventory.controller';
+import { LeadsController } from './leads/leads.controller';
 import { PublicCardService } from './public/public-card.service';
 import { MembersController } from './members/members.controller';
 import { MembersService } from './members/members.service';
@@ -30,6 +31,7 @@ import { UploadsService } from './uploads/uploads.service';
     ContactSharesController,
     DiagnosticsController,
     InventoryController,
+    LeadsController,
     MembersController,
     ProfilesController,
     RedirectDomainsController,

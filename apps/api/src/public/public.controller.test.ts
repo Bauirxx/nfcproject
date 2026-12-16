@@ -16,6 +16,7 @@ const target: PublicTarget = {
     profileId: 'p_1',
     mode: 'profile',
     redirectUrl: null,
+    leadForm: false,
     displayName: 'Paula Machava',
     title: null,
     company: null,

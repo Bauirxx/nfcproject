@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { SERVICES } from '@nfc-business/shared/constants';
+import { DEFAULT_SERVICES, SERVICES } from '@nfc-business/shared/constants';
 import {
   companyKindSchema,
   companyNameSchema,
@@ -135,7 +135,7 @@ function CompanyForm({ company }: { company?: Company }) {
     defaultValues: {
       kind: company?.kind ?? 'company',
       // Uma organização nova fica com tudo contratado, como a migração 0011 faz às que já existiam.
-      services: company?.services ?? [...SERVICES],
+      services: company?.services ?? [...DEFAULT_SERVICES],
       name: company?.name ?? '',
       contactEmail: company?.contactEmail ?? '',
       adminEmail: '',

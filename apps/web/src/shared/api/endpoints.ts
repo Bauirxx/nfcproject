@@ -65,6 +65,11 @@ export const endpoints = {
     grants: '/api/access-grants',
     revoke: (grantId: string) => `/api/access-grants/${id(grantId)}/revoke`,
   },
+  /** Contactos deixados no formulário público (T-BE-30). */
+  leads: {
+    list: '/api/leads',
+    one: (leadId: string) => `/api/leads/${id(leadId)}`,
+  },
   profiles: {
     list: '/api/profiles',
     one: (profileId: string) => `/api/profiles/${id(profileId)}`,
@@ -87,5 +92,7 @@ export const endpoints = {
     profile: (slug: string) => `/api/public/profiles/${id(slug)}`,
     profileVcf: (slug: string) => `/api/public/profiles/${id(slug)}/contact.vcf`,
     events: '/api/public/events',
+    leads: '/api/public/leads',
+    host: (hostname: string) => `/api/public/hosts/${id(hostname)}`,
   },
 } as const;

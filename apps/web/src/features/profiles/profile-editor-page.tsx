@@ -21,6 +21,7 @@ import { TextareaField } from '@/shared/components/ui/textarea';
 import { toast } from '@/shared/components/ui/toast-store';
 import { errorMessage } from '@/shared/i18n/errors';
 import { commonTexts } from '@/shared/i18n/panel/common';
+import { leadFormTexts } from '@/shared/i18n/panel/leads';
 import {
   contactTypeLabels,
   contactTypePlaceholders,
@@ -80,6 +81,8 @@ export function ProfileEditorPage() {
 
 function ProfileEditorForm({ profile }: { profile: Profile }) {
   const canAssignOwner = usePermission('profiles.assignOwner');
+  // `leads.manage` já é papel ∩ serviços: sem o serviço contratado, a secção não existe (ADR-0034).
+  const canLeads = usePermission('leads.manage');
   const canManageTheme = usePermission('themes.manage');
   const update = useUpdateProfile(profile.id);
 
@@ -101,6 +104,9 @@ function ProfileEditorForm({ profile }: { profile: Profile }) {
   // Estado fora do formulário: a fotografia (ficheiro pendente) e o dono (só com `profiles.assignOwner`).
   const [photo, setPhoto] = useState<PhotoState>({ status: 'keep' });
   const [owner, setOwner] = useState(profile.ownerUserId ?? '');
+  // Interruptor do formulário público (T-BE-30). Fora do schema do formulário, como o dono: não é um campo
+  // do perfil, é uma definição da página pública dele.
+  const [leadForm, setLeadForm] = useState(profile.leadForm);
   const members = useCompanyMembersQuery(canAssignOwner);
   const ownerSelectable = members.data?.items ?? [];
 
@@ -118,6 +124,7 @@ function ProfileEditorForm({ profile }: { profile: Profile }) {
       socialLinks: values.socialLinks,
     };
     if (canAssignOwner) body.ownerUserId = owner === '' ? null : owner;
+    if (canLeads && leadForm !== profile.leadForm) body.leadForm = leadForm;
 
     async function run() {
       try {
@@ -209,6 +216,18 @@ function ProfileEditorForm({ profile }: { profile: Profile }) {
           <VisibilitySwitch form={form} name="visibility.photo" label={profileTexts.editor.visibility.photo} />
         </CardContent>
       </Card>
+
+      {canLeads ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>{leadFormTexts.title}</CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            <p className="text-sm text-muted-foreground">{leadFormTexts.description}</p>
+            <Switch checked={leadForm} onCheckedChange={setLeadForm} label={leadFormTexts.toggle} />
+          </CardContent>
+        </Card>
+      ) : null}
 
       <Card>
         <CardHeader>

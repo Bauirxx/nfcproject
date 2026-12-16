@@ -10,10 +10,10 @@ import { fail, json, readQuery, requireCompany, requirePermission, route } from 
 import { visibleProfiles } from './profiles';
 
 const MAX_RANGE_DAYS = 366;
-const METRICS: readonly Metric[] = ['views', 'clicks', 'vcfDownloads', 'contactsSent'];
+const METRICS: readonly Metric[] = ['views', 'clicks', 'vcfDownloads', 'contactsSent', 'leads'];
 
 function zero(): AnalyticsTotals {
-  return { views: 0, clicks: 0, vcfDownloads: 0, contactsSent: 0 };
+  return { views: 0, clicks: 0, vcfDownloads: 0, contactsSent: 0, leads: 0 };
 }
 
 function add(target: AnalyticsTotals, source: AnalyticsTotals): void {
@@ -55,7 +55,8 @@ function demoTotals(card: DbCard, date: string, today: string): AnalyticsTotals 
   const clicks = Math.round(views * (0.2 + 0.25 * noise(`${card.id}|${date}|c`)));
   const vcfDownloads = Math.round(views * (0.1 + 0.15 * noise(`${card.id}|${date}|d`)));
   const contactsSent = noise(`${card.id}|${date}|s`) < 0.12 * card.demoWeight ? 1 : 0;
-  return { views, clicks, vcfDownloads, contactsSent };
+  // Os contactos recebidos não entram na atividade de demonstração: nascem de quem preenche o formulário.
+  return { views, clicks, vcfDownloads, contactsSent, leads: 0 };
 }
 
 function totalsFor(db: MockDb, card: DbCard, date: string, today: string): AnalyticsTotals {

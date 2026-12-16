@@ -139,6 +139,8 @@ export const profileSchema = z.object({
   contacts: z.array(profileContactSchema),
   socialLinks: z.array(profileSocialLinkSchema),
   theme: profileThemeSchema,
+  /** Formulário público de contacto ligado neste perfil (T-BE-30). Só aparece se a organização contratar `leads`. */
+  leadForm: z.boolean(),
   /** Token do cartão ativo usado nos links de partilha; `null` se o perfil não tiver nenhum cartão ativo. */
   activeCardToken: z.string().nullable(),
   cardsCount: z.number().int().min(0),
@@ -174,6 +176,7 @@ export type ProfileCreateRequest = z.infer<typeof profileCreateRequestSchema>;
 
 export const profileUpdateRequestSchema = profileFieldsSchema.partial().extend({
   ownerUserId: idSchema.nullable().optional(),
+  leadForm: z.boolean().optional(),
   /** `null` remove a fotografia. */
   photoFileId: idSchema.nullable().optional(),
   theme: profileThemeInputSchema.optional(),
@@ -196,6 +199,8 @@ export const publicCardSchema = z.object({
    */
   mode: z.enum(CARD_MODES).default('profile'),
   redirectUrl: z.string().nullable().default(null),
+  /** O formulário de contacto aparece nesta página (T-BE-30). Calculado pela vista pública. */
+  leadForm: z.boolean().default(false),
   displayName: z.string(),
   title: z.string().nullable(),
   company: z.string().nullable(),

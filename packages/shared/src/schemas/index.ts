@@ -8,3 +8,4 @@ export * from './analytics';
 export * from './inventory';
 export * from './access';
 export * from './redirects';
+export * from './leads';

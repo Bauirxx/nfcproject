@@ -55,6 +55,15 @@ describe('matriz de permissões', () => {
     expect(can(todos('profile_owner'), 'profiles.create')).toBe(false);
     expect(can(todos('profile_owner'), 'themes.manage')).toBe(false);
   });
+
+  it('captação de contactos: depende do serviço `leads` e chega ao dono do perfil (T-BE-30)', () => {
+    expect(can(todos('company_admin'), 'leads.view')).toBe(true);
+    expect(can(todos('profile_owner'), 'leads.view')).toBe(true);
+    expect(can({ role: 'company_admin', services: [] }, 'leads.view')).toBe(false);
+    expect(can({ role: 'profile_owner', services: [] }, 'leads.manage')).toBe(false);
+    // Os contactos são dados do cliente: o operador da plataforma não lhes acede (ADR-0036).
+    expect(can(todos('platform_admin'), 'leads.view')).toBe(false);
+  });
   it('a lista de domínios de destino é da plataforma; quem gere cartões só a lê (T-BE-29)', () => {
     expect(can(todos('platform_admin'), 'redirects.manage')).toBe(true);
     expect(can(todos('company_admin'), 'redirects.manage')).toBe(false);

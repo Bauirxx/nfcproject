@@ -16,8 +16,41 @@ export const MFA_REQUIRED_ROLES: readonly Role[] = ['platform_admin', 'company_a
  * partir da sessão. Esta lista é o espelho da tabela `app.services`, onde ficam os contratos de cada
  * cliente: tirar ou dar um serviço a um cliente é uma linha na base de dados, não um deploy.
  */
-export const SERVICES = ['profiles', 'cards', 'contact_sharing', 'analytics', 'themes'] as const;
+/**
+ * Serviços contratáveis (T-BE-25). `leads` entrou depois, com a T-BE-30, e **não** é contratado por omissão:
+ * é um serviço acrescentado, e nenhuma organização o contratou sem o pedir.
+ */
+export const SERVICES = ['profiles', 'cards', 'contact_sharing', 'analytics', 'themes', 'leads', 'custom_domain'] as const;
 export type Service = (typeof SERVICES)[number];
+
+/**
+ * O que um cliente novo traz marcado no formulário: o serviço base da plataforma. `leads` (T-BE-30) e
+ * `custom_domain` (T-BE-31) ficam de fora — são serviços acrescentados depois e ninguém os contratou sem os
+ * pedir. É o mesmo critério do `default_contracted` das migrações 0015 e 0016, e não substitui a decisão do
+ * operador: ele marca ou desmarca o que quiser antes de criar.
+ */
+export const DEFAULT_SERVICES: readonly Service[] = ['profiles', 'cards', 'contact_sharing', 'analytics', 'themes'];
+
+/**
+ * Faturação (T-BE-32). Os métodos locais estão aqui como **registo de uma confirmação**, não como
+ * integração: o pagamento acontece no M-Pesa ou no e-Mola e o operador regista a referência (ADR-0040).
+ */
+export const INVOICE_STATUSES = ['issued', 'paid', 'cancelled'] as const;
+export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
+
+export const PAYMENT_METHODS = ['mpesa', 'emola', 'transfer', 'cash'] as const;
+export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+/** A plataforma fatura em meticais. Uma segunda moeda exige decidir conversão e arredondamento: outro ADR. */
+export const CURRENCY = 'MZN';
+
+/** Estado da verificação de posse de um domínio próprio (T-BE-31). */
+export const DOMAIN_STATUSES = ['pending', 'verified', 'failed'] as const;
+export type DomainStatus = (typeof DOMAIN_STATUSES)[number];
+
+/** Estado de um contacto recebido pelo formulário público (T-BE-30). */
+export const LEAD_STATUSES = ['new', 'read', 'archived'] as const;
+export type LeadStatus = (typeof LEAD_STATUSES)[number];
 
 export const CARD_STATUSES = ['active', 'inactive', 'lost', 'blocked'] as const;
 export type CardStatus = (typeof CARD_STATUSES)[number];
@@ -136,6 +169,8 @@ export const LIMITS = {
    */
   redirectUrlMax: 300,
   redirectDomainMax: 253,
+  /** Mensagem do formulário público de contacto (T-BE-30). Maior do que a nota de um envio, e ainda assim curta. */
+  leadMessageMax: 500,
 } as const;
 
 /** Ações registadas na auditoria (ADR-0004: lista por confirmar no backend). */
@@ -171,6 +206,8 @@ export const AUDIT_ACTIONS = [
   'inventory.unit_released',
   'redirect.domain_added',
   'redirect.domain_removed',
+  'lead.status_changed',
+  'lead.deleted',
   'access.granted',
   'access.revoked',
   'profile.created',

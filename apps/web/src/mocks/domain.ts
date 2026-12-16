@@ -71,7 +71,7 @@ export function recordAudit(
 }
 
 /** Métricas das estatísticas (CLAUDE.md, regra 6): os cliques juntam WhatsApp e email. */
-export type Metric = 'views' | 'clicks' | 'vcfDownloads' | 'contactsSent';
+export type Metric = 'views' | 'clicks' | 'vcfDownloads' | 'contactsSent' | 'leads';
 
 export function counterKey(cardId: string, date: string, metric: Metric): string {
   return `${cardId}|${date}|${metric}`;

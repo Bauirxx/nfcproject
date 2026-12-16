@@ -31,6 +31,8 @@ export const companyTexts = {
     contact_sharing: 'Envio de contacto',
     analytics: 'Estatísticas',
     themes: 'Personalização',
+    leads: 'Captação de contactos',
+    custom_domain: 'Domínio próprio',
   },
   servicesHints: {
     profiles: 'Criar e editar os perfis que os cartões mostram.',
@@ -38,6 +40,8 @@ export const companyTexts = {
     contact_sharing: 'Enviar o contacto de um perfil por email, WhatsApp ou SMS.',
     analytics: 'Ver as visitas, os cliques e as transferências dos cartões.',
     themes: 'Mudar as cores, o modelo e o logótipo da página pública.',
+    leads: 'Receber contactos deixados por visitantes no formulário da página pública.',
+    custom_domain: 'Servir a página de um perfil também num domínio do cliente.',
   },
   statusChange: {
     deactivateButton: 'Desativar',

@@ -5,6 +5,7 @@ export const analyticsMetricLabels: Record<keyof AnalyticsTotals, string> = {
   clicks: 'Cliques',
   vcfDownloads: 'Contactos guardados',
   contactsSent: 'Contactos enviados',
+  leads: 'Contactos recebidos',
 };
 
 export const analyticsTexts = {

@@ -6,6 +6,7 @@ import type {
   CardMode,
   CardStatus,
   CardUnitStatus,
+  LeadStatus,
   Role,
   Service,
   ShareChannel,
@@ -75,6 +76,21 @@ export interface DbCard {
   createdAt: string;
   updatedAt: string;
 }
+
+/** Contacto deixado no formulário público (T-BE-30). */
+export interface DbLead {
+  id: string;
+  companyId: string;
+  profileId: string;
+  cardId: string | null;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  message: string | null;
+  status: LeadStatus;
+  createdAt: string;
+}
+
 /** Domínio de destino aprovado pela plataforma para o modo de redirecionamento (T-BE-29). */
 export interface DbRedirectDomain {
   id: string;
@@ -146,6 +162,8 @@ export interface DbProfile {
   contacts: ProfileContact[];
   socialLinks: ProfileSocialLink[];
   theme: ProfileTheme;
+  /** Formulário público de contacto ligado neste perfil (T-BE-30). */
+  leadForm: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -215,6 +233,7 @@ export interface MockDb {
   cardAssignments: DbCardAssignment[];
   accessGrants: DbAccessGrant[];
   redirectDomains: DbRedirectDomain[];
+  leads: DbLead[];
   profiles: DbProfile[];
   shares: DbShare[];
   audit: DbAuditEntry[];

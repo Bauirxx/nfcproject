@@ -32,6 +32,11 @@ export const PERMISSIONS = [
   'redirects.manage',
   /** Ler a lista de domínios aprovados, para saber o que se pode escrever no destino de um cartão (T-BE-29). */
   'redirects.view',
+  /** Ver os contactos deixados no formulário público da organização (T-BE-30). */
+  'leads.view',
+  /** Marcar como lido/arquivado e apagar contactos recebidos (T-BE-30). */
+  'leads.manage',
+  'domains.manage',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -50,6 +55,7 @@ const MATRIX: Record<Role, readonly Permission[]> = {
     'access.view',
     'redirects.manage',
     'redirects.view',
+    'domains.manage',
   ],
   company_admin: [
     'dashboard.view',
@@ -68,6 +74,9 @@ const MATRIX: Record<Role, readonly Permission[]> = {
     'account.manage',
     'access.view',
     'redirects.view',
+    'leads.view',
+    'leads.manage',
+    'domains.manage',
   ],
   company_editor: [
     'dashboard.view',
@@ -81,8 +90,20 @@ const MATRIX: Record<Role, readonly Permission[]> = {
     'analytics.view',
     'account.manage',
     'redirects.view',
+    'leads.view',
+    'leads.manage',
   ],
-  profile_owner: ['dashboard.view', 'profiles.view', 'profiles.edit', 'contact.send', 'analytics.view', 'account.manage'],
+  // O dono do perfil vê os contactos que lhe deixaram **a ele**, e pode arrumá-los. É o destinatário deles.
+  profile_owner: [
+    'dashboard.view',
+    'profiles.view',
+    'profiles.edit',
+    'contact.send',
+    'analytics.view',
+    'account.manage',
+    'leads.view',
+    'leads.manage',
+  ],
 };
 
 /**
@@ -121,6 +142,10 @@ export const PERMISSION_SERVICE: Record<Permission, Service | null> = {
   // serviço `cards`: um cliente que não contratou cartões não tem destino nenhum para escolher.
   'redirects.manage': null,
   'redirects.view': 'cards',
+  // Depende do serviço contratado: sem `leads`, o formulário não aparece e não há nada para ver.
+  'leads.view': 'leads',
+  'leads.manage': 'leads',
+  'domains.manage': 'custom_domain',
 };
 
 /**

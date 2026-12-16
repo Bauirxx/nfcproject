@@ -40,7 +40,7 @@ describe('buildSummary', () => {
       null,
     );
     expect(analyticsSummarySchema.safeParse(summary).success).toBe(true);
-    expect(summary.totals).toEqual({ views: 3, clicks: 3, vcfDownloads: 1, contactsSent: 1 });
+    expect(summary.totals).toEqual({ views: 3, clicks: 3, vcfDownloads: 1, contactsSent: 1, leads: 0 });
     expect(summary.series.map((point) => point.date)).toEqual(['2026-11-16', '2026-11-17', '2026-11-18']);
     expect(summary.series[1]).toMatchObject({ views: 3, clicks: 1 });
     expect(summary.byCard.map((card) => card.cardId)).toEqual(['c_a', 'c_b']);
@@ -61,8 +61,8 @@ describe('buildSummary', () => {
     );
     expect(summary.totals.views).toBe(2);
     expect(summary.byCompany).toEqual([
-      { companyId: 'co_a', companyName: 'ACME', views: 2, clicks: 0, vcfDownloads: 0, contactsSent: 0 },
-      { companyId: 'co_z', companyName: 'Zeta', views: 0, clicks: 0, vcfDownloads: 0, contactsSent: 0 },
+      { companyId: 'co_a', companyName: 'ACME', views: 2, clicks: 0, vcfDownloads: 0, contactsSent: 0, leads: 0 },
+      { companyId: 'co_z', companyName: 'Zeta', views: 0, clicks: 0, vcfDownloads: 0, contactsSent: 0, leads: 0 },
     ]);
   });
 });

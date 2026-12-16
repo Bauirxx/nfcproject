@@ -50,6 +50,7 @@ interface ProfileRow {
   contacts: Profile['contacts'];
   social_links: Profile['socialLinks'];
   theme: unknown;
+  lead_form: boolean;
   active_card_token: string | null;
   cards_count: number;
   created_at: Date;
@@ -57,7 +58,7 @@ interface ProfileRow {
 }
 
 const SELECT = `select p.id, p.slug, p.owner_user_id, coalesce(u.name, u.email) as owner_name, p.display_name, p.title,
-  p.company_name, p.bio, p.photo_url, p.visibility, p.contacts, p.social_links, p.theme,
+  p.company_name, p.bio, p.photo_url, p.visibility, p.contacts, p.social_links, p.theme, p.lead_form,
   (select k.token from app.cards k where k.profile_id = p.id and k.status = 'active' order by k.updated_at desc limit 1)
     as active_card_token,
   (select count(*)::int from app.cards k where k.profile_id = p.id) as cards_count,
@@ -94,6 +95,7 @@ export function toProfile(row: ProfileRow): Profile {
     contacts: row.contacts,
     socialLinks: row.social_links,
     theme: themeOf(row.theme),
+    leadForm: row.lead_form,
     activeCardToken: row.active_card_token,
     cardsCount: row.cards_count,
     createdAt: row.created_at.toISOString(),
@@ -227,7 +229,7 @@ export class ProfilesController {
         `update app.profiles set
             owner_user_id = $3, display_name = $4, title = $5, company_name = $6, bio = $7,
             photo_url = $8, visibility = $9::jsonb, contacts = $10::jsonb, social_links = $11::jsonb,
-            theme = $12::jsonb, updated_at = now()
+            theme = $12::jsonb, lead_form = $13, updated_at = now()
           where id = $1 and company_id = $2`,
         [
           id,
@@ -242,6 +244,9 @@ export class ProfilesController {
           JSON.stringify(body.contacts ?? current.contacts),
           JSON.stringify(body.socialLinks ?? current.socialLinks),
           JSON.stringify(theme),
+          // O interruptor do formulário público (T-BE-30). Ligá-lo não chega: a organização tem de ter o
+          // serviço `leads` contratado, e é a vista pública que faz essa conjunção.
+          body.leadForm ?? current.leadForm,
         ],
       );
       return this.findOr404(db, user, id);

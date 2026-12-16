@@ -11,13 +11,14 @@ export const REPORT_TIME_ZONE = 'Africa/Maputo';
 export const MAX_RANGE_DAYS = 366;
 
 type Metric = keyof AnalyticsTotals;
-const METRICS: readonly Metric[] = ['views', 'clicks', 'vcfDownloads', 'contactsSent'];
+const METRICS: readonly Metric[] = ['views', 'clicks', 'vcfDownloads', 'contactsSent', 'leads'];
 const METRIC_OF_EVENT: Record<string, Metric> = {
   view: 'views',
   whatsapp_click: 'clicks',
   email_click: 'clicks',
   vcf_download: 'vcfDownloads',
   contact_sent: 'contactsSent',
+  lead_submitted: 'leads',
 };
 
 export interface EventRow {
@@ -30,7 +31,7 @@ export interface EventRow {
   n: number;
 }
 
-const zero = (): AnalyticsTotals => ({ views: 0, clicks: 0, vcfDownloads: 0, contactsSent: 0 });
+const zero = (): AnalyticsTotals => ({ views: 0, clicks: 0, vcfDownloads: 0, contactsSent: 0, leads: 0 });
 function add(target: AnalyticsTotals, source: AnalyticsTotals): void {
   for (const metric of METRICS) target[metric] += source[metric];
 }

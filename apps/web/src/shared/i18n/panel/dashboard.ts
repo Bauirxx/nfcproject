@@ -7,6 +7,7 @@ export const dashboardTexts = {
     clicks: 'Cliques',
     vcfDownloads: 'Contactos guardados',
     contactsSent: 'Contactos enviados',
+    leads: 'Contactos recebidos',
   },
   shortcutsTitle: 'Ações rápidas',
   shortcuts: {

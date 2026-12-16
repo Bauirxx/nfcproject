@@ -22,6 +22,7 @@ export function toProfile(db: MockDb, profile: DbProfile): Profile {
     ownerUserId: profile.ownerUserId,
     ownerName: owner ? (owner.name ?? owner.email) : null,
     displayName: profile.displayName,
+    leadForm: profile.leadForm,
     title: profile.title,
     company: profile.company,
     bio: profile.bio,
@@ -109,6 +110,7 @@ export const profileHandlers: HttpHandler[] = [
       slug: slugFor(db, body.displayName),
       ownerUserId: owner?.id ?? null,
       displayName: body.displayName,
+      leadForm: false,
       title: null,
       company: companyName(db, companyId),
       bio: null,
@@ -164,6 +166,7 @@ export const profileHandlers: HttpHandler[] = [
     if (body.visibility !== undefined) profile.visibility = body.visibility;
     if (body.contacts !== undefined) profile.contacts = body.contacts;
     if (body.socialLinks !== undefined) profile.socialLinks = body.socialLinks;
+    if (body.leadForm !== undefined) profile.leadForm = body.leadForm;
     profile.updatedAt = isoNow();
     recordAudit(db, actor, 'profile.updated', profile.displayName);
     return json(toProfile(db, profile));

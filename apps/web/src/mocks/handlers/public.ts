@@ -2,17 +2,20 @@
 // só cartões ativos com perfil respondem; tudo o resto dá exatamente o mesmo 404.
 import { HttpResponse, type HttpHandler } from 'msw';
 import type { PublicEventType } from '@nfc-business/shared/constants';
-import { publicEventRequestSchema, type PublicCard } from '@nfc-business/shared/schemas';
+import { publicEventRequestSchema, publicLeadRequestSchema, type PublicCard } from '@nfc-business/shared/schemas';
 import { isCardToken, isSlug } from '@nfc-business/shared/validators';
 import { buildVCard } from '@nfc-business/shared/vcard';
-import type { DbCard, DbProfile, MockDb } from '../db';
-import { activeCardOf, bumpCounter, type Metric } from '../domain';
+import { nextId, type DbCard, type DbLead, type DbProfile, type MockDb } from '../db';
+import { activeCardOf, bumpCounter, isoNow, type Metric } from '../domain';
 import { fail, hitLimit, noContent, readBody, route } from './http';
 
 /** Deduplicação dos eventos públicos (CLAUDE.md, regra 6). */
 const DEDUPE_WINDOW_MS = 30 * 60_000;
 /** A página pública pode ser guardada em cache durante 60 segundos (CLAUDE.md, regra 4). */
 const CACHE_CONTROL = 'public, max-age=60';
+/** Contactos aceites por hora na simulação (T-BE-30): o mesmo limite que o backend aplica por IP. */
+const LEADS_PER_HOUR = 5;
+const LEADS_PER_CARD_PER_DAY = 20;
 
 const METRIC_OF: Record<PublicEventType, Metric> = {
   view: 'views',
@@ -42,6 +45,11 @@ function bySlug(db: MockDb, slug: string): PublicTarget | null {
   return card && profile ? { card, profile } : null;
 }
 
+/** O serviço `leads` está contratado por esta organização? (T-BE-30) */
+function companyHasLeads(db: MockDb, companyId: string): boolean {
+  return db.companies.find((company) => company.id === companyId)?.services.includes('leads') ?? false;
+}
+
 /**
  * A vista `public_profiles`: só os campos marcados como públicos; o nome é sempre público (P-05). O modo
  * vem do cartão, não do perfil (T-BE-29): o mesmo perfil pode estar num cartão que encaminha e noutro que
@@ -54,6 +62,8 @@ export function toPublicCard(db: MockDb, profile: DbProfile, card?: DbCard): Pub
     profileId: profile.id,
     mode: redirecting ? 'redirect' : 'profile',
     redirectUrl: redirecting ? card.redirectUrl : null,
+    // A conjunção que a vista `app.public_profiles` calcula: serviço contratado **e** interruptor do perfil.
+    leadForm: profile.leadForm && companyHasLeads(db, profile.companyId),
     displayName: profile.displayName,
     title: show.title ? profile.title : null,
     company: show.company ? profile.company : null,
@@ -104,6 +114,39 @@ export const publicHandlers: HttpHandler[] = [
   route('get', '/api/public/profiles/:slug/contact.vcf', ({ db, param, url }) =>
     vcfResponse(db, bySlug(db, param('slug')), url.origin),
   ),
+
+  /**
+   * O visitante deixa o seu contacto (T-BE-30). **Responde sempre 204**, como os eventos: exista ou não o
+   * cartão, esteja ou não o formulário ligado, tenha ou não o limite sido atingido. O campo-armadilha
+   * `website` recebe a mesma resposta e nada é gravado.
+   */
+  route('post', '/api/public/leads', async ({ db, request }) => {
+    const body = await readBody(request, publicLeadRequestSchema);
+    if (typeof body.website === 'string' && body.website !== '') return noContent();
+    if (hitLimit(db, 'public:leads', LEADS_PER_HOUR, 3_600_000) !== null) return noContent();
+    const target = 'token' in body ? byToken(db, body.token) : bySlug(db, body.slug);
+    if (!target) return noContent();
+    if (!(target.profile.leadForm && companyHasLeads(db, target.profile.companyId))) return noContent();
+    const doDia = db.leads.filter(
+      (lead) => lead.cardId === target.card.id && Date.now() - Date.parse(lead.createdAt) < 86_400_000,
+    );
+    if (doDia.length >= LEADS_PER_CARD_PER_DAY) return noContent();
+    const lead: DbLead = {
+      id: nextId('ld'),
+      companyId: target.profile.companyId,
+      profileId: target.profile.id,
+      cardId: target.card.id,
+      name: body.name,
+      email: body.email ?? null,
+      phone: body.phone ?? null,
+      message: body.message ?? null,
+      status: 'new',
+      createdAt: isoNow(),
+    };
+    db.leads.push(lead);
+    bumpCounter(db, target.card.id, 'leads');
+    return noContent();
+  }),
 
   // Lista fechada de eventos. Responde sempre 204, exista ou não o cartão, para não revelar nada.
   route('post', '/api/public/events', async ({ db, request }) => {

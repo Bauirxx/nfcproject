@@ -6,6 +6,7 @@ import {
   Contact,
   Globe,
   IdCard,
+  Inbox,
   KeyRound,
   LayoutDashboard,
   Palette,
@@ -39,6 +40,8 @@ export const navItems: readonly NavItem[] = [
   { to: '/painel/cartoes', label: navTexts.items.cards, icon: IdCard, permission: 'cards.view' },
   { to: '/painel/perfis', label: navTexts.items.profiles, icon: Contact, permission: 'profiles.view' },
   { to: '/painel/enviar-contacto', label: navTexts.items.contact, icon: Send, permission: 'contact.send' },
+  // Aparece a quem tem o serviço `leads` contratado: a permissão já é papel ∩ serviços (ADR-0034).
+  { to: '/painel/contactos-recebidos', label: navTexts.items.leads, icon: Inbox, permission: 'leads.view' },
   { to: '/painel/temas', label: navTexts.items.themes, icon: Palette, permission: 'themes.manage' },
   { to: '/painel/estatisticas', label: navTexts.items.analytics, icon: ChartColumn, permission: 'analytics.view' },
   { to: '/painel/auditoria', label: navTexts.items.audit, icon: ScrollText, permission: 'audit.view' },

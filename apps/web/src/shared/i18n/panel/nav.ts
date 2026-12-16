@@ -17,6 +17,7 @@ export const navTexts = {
     cards: 'Cartões',
     profiles: 'Perfis',
     contact: 'Enviar contacto',
+    leads: 'Contactos recebidos',
     themes: 'Temas',
     analytics: 'Estatísticas',
     audit: 'Auditoria',

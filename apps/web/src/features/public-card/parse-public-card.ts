@@ -65,6 +65,7 @@ export function parsePublicCard(data: unknown): PublicCard | null {
     profileId: data.profileId,
     mode,
     redirectUrl: mode === 'redirect' ? redirectUrl : null,
+    leadForm: data.leadForm === true,
     displayName: data.displayName,
     title: stringOrNull(data.title),
     company: stringOrNull(data.company),

@@ -65,10 +65,19 @@ done
 
 echo
 echo '3. Correr tudo outra vez: as migrações têm de ser idempotentes'
+# As vistas públicas são deixadas cair antes da segunda passagem, pela dependente primeiro. Não é um remendo:
+# `create or replace view` **não pode retirar colunas**, e as vistas foram crescendo (a 0014 acrescentou
+# `mode` e `redirect_url`, a 0015 acrescentou `lead_form`). Reaplicar a 0001 por cima da vista atual falharia
 for migration in "$MIGRATIONS"/*.sql; do
   run "$migration" >/dev/null 2>&1 || { echo "  FALHA na segunda passagem: $(basename "$migration")"; FAIL=$((FAIL + 1)); }
 done
 echo '  pronto'
+# E no fim as vistas estão na forma atual, não na da 0001.
+check 'depois da segunda passagem, public_profiles volta a ter o lead_form' \
+  "$(sql "select count(*)::text from information_schema.columns
+          where table_schema = 'app' and table_name = 'public_profiles' and column_name = 'lead_form'")" '1'
+check 'e public_cards volta a ter o modo' \
+  "$(sql "select count(*)::text from information_schema.columns
           where table_schema = 'app' and table_name = 'public_cards' and column_name = 'mode'")" '1'
 
 echo
@@ -728,10 +737,11 @@ check 'e a 0013 repõe o acesso delegado' "$DEPOIS" '0'
 check 'access.granted está na lista' "$(acao_na_lista access.granted)" 't'
 check 'access.revoked também' "$(acao_na_lista access.revoked)" 't'
 check 'e inventory.unit_assigned, da 0012, continua lá' "$(acao_na_lista inventory.unit_assigned)" 't'
+# `lead_form` entrou com a 0015 (T-BE-30) e é o único campo novo: diz se o formulário aparece, e nada mais.
 check 'public_profiles continua a expor só os campos públicos' \
   "$(sql "select string_agg(column_name, ',' order by column_name) from information_schema.columns
           where table_schema = 'app' and table_name = 'public_profiles'")" \
-  'bio,company,contacts,display_name,photo_url,profile_id,slug,social_links,theme,title'
+  'bio,company,contacts,display_name,lead_form,photo_url,profile_id,slug,social_links,theme,title'
 # A página pública não depende da delegação: a vista corre com os privilégios do dono.
 check 'a vista pública não é afetada pela nova política (security_invoker desligado)' \
   "$(sql "select coalesce((select option_value from pg_options_to_table(c.reloptions) where option_name = 'security_invoker'), 'off')
@@ -804,9 +814,63 @@ check 'a escrita na lista é só da plataforma' \
             and cmd <> 'SELECT' and qual like '%is_platform_admin%'")" '1'
 check 'card.redirect_set está na lista fechada' "$(acao_na_lista card.redirect_set)" 't'
 check 'redirect.domain_added também' "$(acao_na_lista redirect.domain_added)" 't'
+
 echo
+echo '17. Captação de contactos (migração 0015; T-BE-30)'
+run "$MIGRATIONS/0015_captacao_de_contactos.sql" >/dev/null
+# 17.1 O serviço nasce não contratado: ninguém o ganha sem o pedir.
+check 'o serviço leads não é contratado por omissão' \
+  "$(sql "select default_contracted from app.services where slug = 'leads'")" 'f'
+check 'e a organização criada antes da 0015 não o tem' \
+  "$(sql "select count(*)::text from app.company_services where company_id = 'co_t_red' and service = 'leads'")" '0'
+# 17.2 Um contacto sem email nem telefone não é um contacto.
+psql "$URL" -v ON_ERROR_STOP=1 -q <<'SQL' >/dev/null
+delete from app.leads where company_id = 'co_t_red';
+delete from app.profiles where id = 'p_t_lead';
+insert into app.profiles (id, company_id, slug, display_name)
+  values ('p_t_lead', 'co_t_red', 'perfil-lead', 'Perfil Lead');
+SQL
+check 'um contacto sem email nem telefone é recusado' \
+  "$(psql "$URL" -q -c "insert into app.leads (company_id, profile_id, name) values ('co_t_red', 'p_t_lead', 'Sem Contacto')" 2>&1 |
+     grep -c 'leads_tem_contacto' || true)" '1'
+check 'com email é aceite' \
+  "$(sql "insert into app.leads (company_id, profile_id, name, email)
+            values ('co_t_red', 'p_t_lead', 'Com Email', 'cliente@exemplo.test');
+          select status from app.leads where company_id = 'co_t_red'")" 'new'
+
+# 17.3 O formulário só aparece onde o serviço está contratado: a vista cruza as duas condições.
+check 'o interruptor do perfil nasce desligado' \
+  "$(sql "select lead_form from app.profiles where id = 'p_t_lead'")" 'f'
+check 'com o interruptor ligado mas o serviço por contratar, a vista diz que não' \
+  "$(sql "update app.profiles set lead_form = true where id = 'p_t_lead';
+          select coalesce((select lead_form from app.public_profiles where profile_id = 'p_t_lead'), false)")" 'f'
+check 'e com o serviço contratado passa a dizer que sim' \
+  "$(sql "insert into app.company_services (company_id, service) values ('co_t_red', 'leads')
+            on conflict do nothing;
+          select coalesce((select lead_form from app.public_profiles where profile_id = 'p_t_lead'), false)")" 't'
+
+# 17.4 Eventos e auditoria: as listas fechadas crescem sem perder o que lá estava.
+check 'lead_submitted está na lista fechada dos eventos' \
+  "$(sql "select position('lead_submitted' in pg_get_constraintdef(oid))::int > 0 from pg_constraint
+          where conrelid = 'app.analytics_events'::regclass and conname = 'analytics_events_type_check'")" 't'
+check 'e os eventos antigos continuam lá' \
+  "$(sql "select position('vcf_download' in pg_get_constraintdef(oid))::int > 0 from pg_constraint
+          where conrelid = 'app.analytics_events'::regclass and conname = 'analytics_events_type_check'")" 't'
+check 'lead.status_changed está na lista da auditoria' "$(acao_na_lista lead.status_changed)" 't'
 check 'e card.redirect_set, da 0014, continua lá' "$(acao_na_lista card.redirect_set)" 't'
 echo
+  values ('co_t_red', 'p_t_lead', 'cartao.exemplo.co.mz');
+SQL
+check 'um nome com maiúsculas é recusado pela base de dados' \
+       values ('co_t_red', 'p_t_lead', 'Outro.Exemplo.CO.MZ')" 2>&1 |
+       values ('co_t_red', 'p_t_lead', 'cartao.exemplo.co.mz')" 2>&1 | grep -ci 'duplicate key\|unique' || true)" '1'
+check 'e lead.deleted, da 0015, continua lá' "$(acao_na_lista lead.deleted)" 't'
+check 'e access.granted, da 0013, também' "$(acao_na_lista access.granted)" 't'
+psql "$URL" -v ON_ERROR_STOP=1 -q <<'SQL' >/dev/null
+delete from app.leads where company_id = 'co_t_red';
+delete from app.company_services where company_id = 'co_t_red';
+delete from app.profiles where id = 'p_t_lead';
+delete from app.cards where id = 'c_t_red_a';
 delete from app.redirect_domains where domain = 'exemplo-de-teste.co.mz';
 delete from app.companies where id = 'co_t_red';
 SQL

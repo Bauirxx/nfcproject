@@ -23,6 +23,8 @@ export const auditActionLabels: Record<AuditAction, string> = {
   'card.lost': 'Cartão marcado como perdido',
   'card.redirect_set': 'Destino do cartão definido',
   'card.redirect_cleared': 'Destino do cartão retirado',
+  'lead.status_changed': 'Contacto recebido arrumado',
+  'lead.deleted': 'Contacto recebido apagado',
   'redirect.domain_added': 'Domínio de destino aprovado',
   'redirect.domain_removed': 'Domínio de destino retirado',
   'card.unit_linked': 'Cartão físico ligado',

@@ -18,6 +18,8 @@ const totalsShape = {
   clicks: count,
   vcfDownloads: count,
   contactsSent: count,
+  /** Contactos deixados no formulário público (T-BE-30). Registado só pelo backend, como o `contact_sent`. */
+  leads: count,
 };
 
 export const analyticsTotalsSchema = z.object(totalsShape);

@@ -18,9 +18,10 @@ function sumOf(rows: AnalyticsTotals[]): AnalyticsTotals {
       views: acc.views + row.views,
       clicks: acc.clicks + row.clicks,
       vcfDownloads: acc.vcfDownloads + row.vcfDownloads,
+      leads: acc.leads + row.leads,
       contactsSent: acc.contactsSent + row.contactsSent,
     }),
-    { views: 0, clicks: 0, vcfDownloads: 0, contactsSent: 0 },
+    { views: 0, clicks: 0, vcfDownloads: 0, contactsSent: 0, leads: 0 },
   );
 }
 
@@ -83,6 +84,7 @@ describe('GET /api/analytics/summary', () => {
       clicks: first.totals.clicks + 1,
       vcfDownloads: first.totals.vcfDownloads + 1,
       contactsSent: first.totals.contactsSent,
+      leads: first.totals.leads,
     });
     expect(after.series[6]?.views).toBe((first.series[6]?.views ?? 0) + 5);
     expect(after.byCard.find((row) => row.cardId === 'c_stock_001')?.vcfDownloads).toBe(1);
@@ -91,7 +93,7 @@ describe('GET /api/analytics/summary', () => {
   it('não inventa atividade no futuro nem antes da criação do cartão', async () => {
     signIn('u_ana');
     const future = await summary(`from=${tomorrow}&to=${tomorrow}`);
-    expect(future.totals).toEqual({ views: 0, clicks: 0, vcfDownloads: 0, contactsSent: 0 });
+    expect(future.totals).toEqual({ views: 0, clicks: 0, vcfDownloads: 0, contactsSent: 0, leads: 0 });
     const past = await summary('from=2024-01-01&to=2024-01-07');
     expect(past.totals.views).toBe(0);
   });

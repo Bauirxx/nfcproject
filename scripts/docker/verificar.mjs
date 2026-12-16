@@ -1028,6 +1028,70 @@ try {
     'e a página pública deixa de trazer destino');
   igual((await plataforma.pedir('/api/audit?action=card.redirect_set&pageSize=5')).dados?.items?.[0]?.action,
     'card.redirect_set', 'a mudança de destino fica na auditoria (regra 11)');
+
+  // ------------------------------------------------------------------------------------------------
+  secao('14. Captação de contactos na página pública (T-BE-30)');
+
+  // Serviço acrescentado: ninguém o tem sem o pedir, nem mesmo uma organização criada agora.
+  certo(!((await editor.sessao()).user?.services ?? []).includes('leads'),
+    'o serviço de captação não vem contratado por omissão');
+  igual((await editor.pedir('/api/leads')).status, 403, 'e sem ele não há contactos recebidos para ver');
+  igual((await plataforma.pedir(`/api/companies/${empresaA}`, {
+    metodo: 'PATCH',
+    corpo: { services: ['profiles', 'cards', 'contact_sharing', 'analytics', 'themes', 'leads'] },
+  })).status, 200, 'o operador contrata a captação de contactos');
+  igual((await editor.pedir('/api/leads')).status, 200, 'e o cliente passa a ter onde os ver');
+  igual((await editor.pedir('/api/leads')).dados?.items?.length, 0, 'ainda sem nenhum');
+
+  // O formulário é por perfil: contratado o serviço, continua desligado até alguém o ligar.
+  igual((await publico(`/api/public/cards/${tokenAtivo}`)).dados?.leadForm, false,
+    'o formulário não aparece enquanto o perfil não o ligar');
+  igual((await editor.pedir(`/api/profiles/${idPerfilA}`, { metodo: 'PATCH', corpo: { leadForm: true } })).status, 200,
+    'o cliente liga o formulário no perfil');
+  igual((await publico(`/api/public/cards/${tokenAtivo}`)).dados?.leadForm, true, 'e a página pública passa a mostrá-lo');
+
+  // O visitante deixa o contacto. O alvo é o cartão: ele nunca escolhe o perfil nem a organização.
+  const deixou = await visitante.pedir('/api/public/leads', {
+    metodo: 'POST',
+    corpo: { token: tokenAtivo, name: `Visitante ${SUFIXO}`, email: `visitante.${SUFIXO}@exemplo.test`, message: 'Gostava de falar.' },
+  });
+  igual(deixou.status, 204, 'o visitante deixa o contacto sem sessão nenhuma');
+  const recebidos = await editor.pedir('/api/leads');
+  igual(recebidos.dados?.items?.length, 1, 'e ele chega a quem tem o cartão');
+  igual(recebidos.dados?.items?.[0]?.name, `Visitante ${SUFIXO}`, 'com o nome que escreveu');
+  igual(recebidos.dados?.items?.[0]?.status, 'new', 'por ler');
+
+  // Resposta igual em todos os casos: um formulário público que distingue casos é um enumerador de cartões.
+  igual((await visitante.pedir('/api/public/leads', {
+    metodo: 'POST',
+    corpo: { token: 'TokenQueNaoExiste00000', name: 'Robô', email: 'robo@exemplo.test' },
+  })).status, 204, 'um token inexistente recebe a mesma resposta');
+  igual((await visitante.pedir('/api/public/leads', {
+    metodo: 'POST',
+    corpo: { token: tokenAtivo, name: 'Robô', email: 'robo@exemplo.test', website: 'http://spam.exemplo.test' },
+  })).status, 204, 'e quem preenche o campo-armadilha também');
+  igual((await editor.pedir('/api/leads')).dados?.items?.length, 1,
+    'mas nenhum dos dois foi gravado: continua um só contacto');
+  igual((await visitante.pedir('/api/public/leads', {
+    metodo: 'POST',
+    corpo: { token: tokenAtivo, name: 'Sem Contacto' },
+  })).status, 422, 'sem email nem telefone o corpo nem passa no contrato');
+
+  // Os contactos são dados do cliente: o operador da plataforma não lhes acede por ser operador (ADR-0036).
+  igual((await plataforma.pedir('/api/leads')).status, 403, 'o operador da plataforma não lê os contactos de um cliente');
+  // E o visitante nunca vê o que já foi recebido.
+  certo(!(await publico(`/api/public/cards/${tokenAtivo}`)).texto.includes(`visitante.${SUFIXO}@exemplo.test`),
+    'a página pública nunca mostra os contactos já recebidos');
+
+  // Arrumar e apagar: arquivar não apaga, apagar é definitivo (é a resposta a quem peça a remoção).
+  const idContacto = recebidos.dados?.items?.[0]?.id;
+  igual((await editor.pedir(`/api/leads/${idContacto}`, { metodo: 'PATCH', corpo: { status: 'archived' } })).dados?.status,
+    'archived', 'o contacto arquiva-se');
+  igual((await editor.pedir('/api/leads')).dados?.items?.length, 1, 'e arquivar não apaga nada');
+  igual((await editor.pedir(`/api/leads/${idContacto}`, { metodo: 'DELETE' })).status, 200, 'apagar é um ato à parte');
+  igual((await editor.pedir('/api/leads')).dados?.items?.length, 0, 'e aí sim o contacto desaparece');
+  igual((await plataforma.pedir('/api/audit?action=lead.deleted&pageSize=5')).dados?.items?.[0]?.action, 'lead.deleted',
+    'com registo na auditoria (regra 11)');
 } catch (erro) {
   if (erro instanceof LimiteAtingido) {
     await limpar();

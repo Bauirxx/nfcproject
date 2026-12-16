@@ -239,6 +239,19 @@ verificar 'mas continua a ver os cartões vendidos (dados de operação)' 'sim' 
 verificar 'o motivo da delegação ficou na auditoria' 'sim' \
   "$(como_postgres "select count(*) > 0 from app.audit_logs where action = 'access.granted' and metadata->>'reason' <> ''" | tail -1 | tr -d '[:space:]' | sed 's/^t$/sim/;s/^f$/nao/')"
 
+# T-BE-30: os contactos deixados no formulário público são dados privados do cliente — o contexto de
+# operador não lhes chega. A verificação funcional apaga o contacto que criou, por isso insere-se aqui um
+# com privilégio de dono (nunca da aplicação) só para pôr a política à prova, e apaga-se a seguir.
+PERFIL_LEAD="$(como_postgres "select id from app.profiles where company_id = '$EMPRESA' limit 1" | tail -1 | tr -d '[:space:]')"
+if [ -n "$PERFIL_LEAD" ]; then
+  como_postgres "insert into app.leads (company_id, profile_id, name, email)
+    values ('$EMPRESA', '$PERFIL_LEAD', 'Contacto RLS', 'rls@exemplo.test')" >/dev/null
+  verificar 'sem delegação, o contexto de operador não lê os contactos recebidos' '0' \
+    "$(como_operador 'select count(*) from app.leads;' | sed -n '2p' | tr -d '[:space:]')"
+  verificar 'mas a própria organização lê os seus' 'sim' \
+    "$(como_backend_na_empresa "$EMPRESA" "select count(*) from app.leads where company_id = '$EMPRESA';" | sed -n '2p' | tr -d '[:space:]' | sed 's/^0$/nao/;s/^[1-9].*/sim/')"
+  como_postgres "delete from app.leads where email = 'rls@exemplo.test'" >/dev/null
+fi
 
 # T-BE-29: a lista de domínios de destino é da plataforma. O cliente lê-a (precisa de saber o que é aceite)
 # e não lhe escreve. Um `insert` que a RLS não autoriza é recusado com erro, porque há `with check`.

@@ -158,10 +158,11 @@ describe('CompanyFormPage', () => {
     const user = userEvent.setup();
     renderApp({ route: '/painel/clientes/nova', as: 'u_marta' });
 
-    // Por omissão vem tudo contratado: o cliente novo não nasce mutilado.
+    // Por omissão vêm marcados os serviços base; `leads` e o domínio próprio são acrescentados a pedido.
     const analytics = await screen.findByRole('checkbox', { name: /Estatísticas/ });
     expect(analytics).toBeChecked();
     expect(screen.getByRole('checkbox', { name: /Perfis digitais/ })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /Captação de contactos/ })).not.toBeChecked();
 
     await user.click(analytics);
     await user.click(screen.getByRole('checkbox', { name: /Personalização/ }));

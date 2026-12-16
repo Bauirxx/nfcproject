@@ -48,5 +48,24 @@ export const publicTexts = {
     stay: (name: string) => `Ver antes o cartão de ${name}`,
     hint: 'Se a página não abrir, use o botão.',
   },
+  /** Formulário de captação de contactos (T-BE-30, ADR-0038). */
+  leadForm: {
+    heading: 'Deixe o seu contacto',
+    hint: 'Os seus dados vão só para quem lhe deu este cartão.',
+    name: 'O seu nome',
+    email: 'Email',
+    phone: 'Telefone',
+    phoneHint: 'Com indicativo, por exemplo +258841234567.',
+    message: 'Mensagem',
+    messageHint: 'Opcional, até 500 caracteres e sem links.',
+    submit: 'Enviar contacto',
+    sending: 'A enviar…',
+    sent: 'Contacto enviado. Obrigado!',
+    errors: {
+      name: 'Escreva o seu nome.',
+      contact: 'Indique um email ou um telefone.',
+      failed: 'Não foi possível enviar. Tente novamente.',
+    },
+  },
   footer: 'Cartão de visita digital · NFC Business',
 } as const;

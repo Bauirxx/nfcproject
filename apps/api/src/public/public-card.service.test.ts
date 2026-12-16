@@ -12,6 +12,7 @@ function row(overrides: Partial<PublicCardRow> = {}): PublicCardRow {
     company_id: 'co_acme',
     mode: 'profile',
     redirect_url: null,
+    lead_form: false,
     profile_id: 'p_1',
     slug: 'paula-machava',
     display_name: 'Paula Machava',
@@ -48,6 +49,7 @@ describe('toPublicCard', () => {
       theme: { ...DEFAULT_THEME },
       mode: 'profile',
       redirectUrl: null,
+      leadForm: false,
     });
     // O company_id nunca faz parte do contrato público.
     expect(JSON.stringify(card)).not.toContain('co_acme');
@@ -126,5 +128,12 @@ describe('modo do cartão na página pública (T-BE-29)', () => {
       mode: 'profile',
       redirectUrl: null,
     });
+  });
+});
+
+describe('formulário de contacto na página pública (T-BE-30)', () => {
+  it('a vista já cruza o interruptor do perfil com o serviço contratado: aqui passa como veio', () => {
+    expect(toPublicCard(row({ lead_form: true }))?.leadForm).toBe(true);
+    expect(toPublicCard(row({ lead_form: false }))?.leadForm).toBe(false);
   });
 });

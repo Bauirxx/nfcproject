@@ -1,5 +1,11 @@
 import { Body, Controller, Get, HttpCode, Inject, NotFoundException, Param, Post, Req, Res } from '@nestjs/common';
-import { publicEventRequestSchema, type PublicCard, type PublicEventRequest } from '@nfc-business/shared/schemas';
+import {
+  publicEventRequestSchema,
+  publicLeadRequestSchema,
+  type PublicCard,
+  type PublicEventRequest,
+  type PublicLeadRequest,
+} from '@nfc-business/shared/schemas';
 import type { Request, Response } from 'express';
 import { developmentIpSecret, hashIp } from '../common/ip-hash';
 import { Public } from '../common/public.decorator';
@@ -18,6 +24,11 @@ export const PUBLIC_RATE_LIMIT = 60;
  * limita a inflação das estatísticas.
  */
 export const PUBLIC_EVENTS_PER_CARD = 120;
+/**
+ * Contactos deixados por hora e por IP (T-BE-30). Muito mais apertado do que os eventos: isto escreve dados
+ * de uma pessoa numa tabela de cliente, e ninguém preenche cinco formulários numa hora de boa fé.
+ */
+export const PUBLIC_LEADS_PER_IP_PER_HOUR = 5;
 const CACHE_CONTROL = 'public, max-age=60';
 
 /**
@@ -30,6 +41,7 @@ export class PublicController {
   private readonly pageLimiter = new FixedWindowRateLimiter(PUBLIC_RATE_LIMIT, 60_000);
   private readonly eventLimiter = new FixedWindowRateLimiter(PUBLIC_RATE_LIMIT, 60_000);
   private readonly cardEventLimiter = new FixedWindowRateLimiter(PUBLIC_EVENTS_PER_CARD, 60_000);
+  private readonly leadLimiter = new FixedWindowRateLimiter(PUBLIC_LEADS_PER_IP_PER_HOUR, 3_600_000);
   private readonly ipSecret: string;
   private readonly publicOrigin: string | null;
 
@@ -75,6 +87,37 @@ export class PublicController {
     res.setHeader('Cache-Control', 'no-store');
     const target = await this.cards.find('token' in body ? { token: body.token } : { slug: body.slug });
     if (target) await this.cards.recordEvent(target, body.type, hashIp(this.ipSecret, clientIp(req)));
+  }
+
+
+  /**
+   * O visitante deixa o seu contacto (T-BE-30, ADR-0038). **Responde sempre 204**, como os eventos: exista ou
+   * não o cartão, esteja ou não o formulário ligado, tenha ou não o limite sido atingido. Um formulário
+   * público que distingue casos na resposta é um enumerador de cartões e um medidor de limites servido a
+   * quem o quiser abusar.
+   *
+   * O que é recusado antes de chegar à base de dados: o corpo fora do contrato (422 do `ValidationPipe`, a
+   * única exceção à regra do 204 — é um erro do programador, não informação sobre o cartão), o campo-
+   * -armadilha preenchido, o limite por IP e, dentro do serviço, o limite por cartão e por dia.
+   */
+  @Post('leads')
+  @HttpCode(204)
+  async lead(
+    @Body(new ZodValidationPipe(publicLeadRequestSchema)) body: PublicLeadRequest,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<void> {
+    enforceRateLimit(this.leadLimiter, clientIp(req), res);
+    res.setHeader('Cache-Control', 'no-store');
+    // Campo-armadilha: nenhuma pessoa o vê, por isso quem o preenche não é pessoa. Mesma resposta, sem gravar.
+    if (typeof body.website === 'string' && body.website !== '') return;
+    const target = await this.cards.find('token' in body ? { token: body.token } : { slug: body.slug });
+    if (!target || !target.card.leadForm) return;
+    await this.cards.recordLead(
+      target,
+      { name: body.name, email: body.email, phone: body.phone, message: body.message },
+      hashIp(this.ipSecret, clientIp(req)),
+    );
   }
 
   private async card(lookup: PublicLookup, req: Request, res: Response): Promise<PublicCard> {
