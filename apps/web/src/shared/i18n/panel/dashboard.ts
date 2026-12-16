@@ -14,7 +14,7 @@ export const dashboardTexts = {
     cards: 'Cartões',
     profiles: 'Perfis',
     members: 'Membros',
-    companies: 'Empresas',
+    companies: 'Clientes',
     analytics: 'Estatísticas',
     audit: 'Auditoria',
     account: 'Conta',

@@ -37,7 +37,7 @@ export function CompaniesPage() {
               {companyTexts.resetAdminMfa.button}
             </Button>
             <Button asChild>
-              <Link to="/painel/empresas/nova">
+              <Link to="/painel/clientes/nova">
                 <Plus aria-hidden="true" />
                 {companyTexts.create.button}
               </Link>
@@ -98,7 +98,7 @@ export function CompaniesPage() {
                         : companyTexts.statusChange.activateButton}
                     </button>
                     <Link
-                      to={`/painel/empresas/${company.id}`}
+                      to={`/painel/clientes/${company.id}`}
                       className="text-primary underline-offset-4 hover:underline"
                     >
                       {companyTexts.open}

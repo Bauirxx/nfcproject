@@ -23,6 +23,7 @@ import { ProfilesPage } from '@/features/profiles/profiles-page';
 import { AppShell } from './app-shell';
 import { ForbiddenPage, NotFoundPage, ServerErrorPage, SessionExpiredPage } from './error-pages';
 import { RequireAuth, RequireGuest, RequirePermission } from './guards';
+import { RedirecionarEmpresas } from './legacy-redirects';
 
 // Rotas como objetos para que os testes possam usar `createMemoryRouter(routes)`.
 export const routes: RouteObject[] = [
@@ -64,11 +65,14 @@ export const routes: RouteObject[] = [
               {
                 element: <RequirePermission permission="companies.manage" />,
                 children: [
-                  { path: 'empresas', element: <CompaniesPage /> },
-                  { path: 'empresas/nova', element: <CompanyFormPage /> },
-                  { path: 'empresas/:id', element: <CompanyFormPage /> },
+                  { path: 'clientes', element: <CompaniesPage /> },
+                  { path: 'clientes/nova', element: <CompanyFormPage /> },
+                  { path: 'clientes/:id', element: <CompanyFormPage /> },
                 ],
               },
+              // Endereços antigos da secção, de quando se chamava «Empresas» (T-BE-28).
+              { path: 'empresas', element: <RedirecionarEmpresas /> },
+              { path: 'empresas/*', element: <RedirecionarEmpresas /> },
               {
                 element: <RequirePermission permission="inventory.manage" />,
                 children: [{ path: 'inventario', element: <InventoryPage /> }],

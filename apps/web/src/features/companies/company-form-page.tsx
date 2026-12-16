@@ -73,7 +73,7 @@ export function CompanyFormPage() {
 
   const backLink = (
     <Link
-      to="/painel/empresas"
+      to="/painel/clientes"
       className="mb-4 inline-flex items-center gap-2 text-sm text-primary underline-offset-4 hover:underline"
     >
       <ArrowLeft aria-hidden="true" className="size-4" />
@@ -196,7 +196,7 @@ function CompanyForm({ company }: { company?: Company }) {
           {
             onSuccess: () => {
               toast.success(companyTexts.edit.saved);
-              navigate('/painel/empresas');
+              navigate('/painel/clientes');
             },
           },
         );
@@ -215,7 +215,7 @@ function CompanyForm({ company }: { company?: Company }) {
           {
             onSuccess: () => {
               toast.success(companyTexts.create.created);
-              navigate('/painel/empresas');
+              navigate('/painel/clientes');
             },
           },
         );
@@ -241,7 +241,7 @@ function CompanyForm({ company }: { company?: Company }) {
             <option value="individual">{companyTexts.fields.kindIndividual}</option>
           </SelectField>
           <TextField
-            label={isIndividual ? companyTexts.fields.nameIndividual : companyTexts.fields.name}
+            label={companyTexts.fields.name}
             required
             {...form.register('name')}
             error={validationMessage(form.formState.errors.name?.message)}

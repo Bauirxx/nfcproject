@@ -8,7 +8,7 @@ export const navTexts = {
   signOut: 'Terminar sessão',
   items: {
     dashboard: 'Painel',
-    companies: 'Empresas',
+    companies: 'Clientes',
     inventory: 'Inventário',
     access: 'Acessos',
     members: 'Membros',

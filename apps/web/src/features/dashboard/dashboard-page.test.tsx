@@ -24,14 +24,14 @@ describe('DashboardPage', () => {
     const shortcuts = await screen.findByRole('list', { name: 'Ações rápidas' });
     expect(within(shortcuts).getByRole('link', { name: 'Enviar contacto' })).toBeInTheDocument();
     // O dono de perfil não gere empresas nem membros.
-    expect(within(shortcuts).queryByRole('link', { name: 'Empresas' })).toBeNull();
+    expect(within(shortcuts).queryByRole('link', { name: 'Clientes' })).toBeNull();
     expect(within(shortcuts).queryByRole('link', { name: 'Membros' })).toBeNull();
   });
 
   it('o platform_admin vê o atalho de empresas', async () => {
     renderApp({ route: '/painel', as: 'u_marta' });
     const shortcuts = await screen.findByRole('list', { name: 'Ações rápidas' });
-    expect(within(shortcuts).getByRole('link', { name: 'Empresas' })).toBeInTheDocument();
+    expect(within(shortcuts).getByRole('link', { name: 'Clientes' })).toBeInTheDocument();
     expect(within(shortcuts).queryByRole('link', { name: 'Cartões' })).toBeNull();
   });
 });

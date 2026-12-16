@@ -75,5 +75,9 @@ Cinco consequências concretas, todas verificadas no servidor:
 - A palavra «empresa» continua na navegação, no URL `/painel/empresas` e em boa parte dos textos, enquanto o
   modelo já fala de organizações. Renomear a secção para «Clientes» mexe na navegação, no URL e na
   documentação, e fica como tarefa editorial à parte.
+  **Atualização de 2026-12-16 (T-BE-28):** essa tarefa foi feita. A secção passou a «Clientes» e a rota a
+  `/painel/clientes`; `/painel/empresas` continua a responder, reencaminhado em
+  `apps/web/src/app/legacy-redirects.tsx`. A tabela `app.companies` e a API `/api/companies` ficam como
+  estão: o nome técnico não acompanha o nome visível.
 - O `kind` ainda não governa nada além da regra do membro único. É a base para os serviços contratáveis por
   organização (T-BE-25), onde passa a decidir que catálogo se mostra a cada cliente.

@@ -5,46 +5,56 @@ import { getDb } from '@/mocks/db';
 import { renderApp } from '@/test/utils';
 
 describe('CompaniesPage', () => {
-  it('lista as empresas com contagens para o platform_admin', async () => {
-    renderApp({ route: '/painel/empresas', as: 'u_marta' });
+  it('lista os clientes com contagens para o platform_admin', async () => {
+    renderApp({ route: '/painel/clientes', as: 'u_marta' });
     expect(await screen.findByText('Acme Moçambique')).toBeInTheDocument();
     expect(screen.getByText('Beta Logística')).toBeInTheDocument();
   });
 
   it('mostra o tipo de cada cliente (T-BE-24)', async () => {
-    renderApp({ route: '/painel/empresas', as: 'u_marta' });
+    renderApp({ route: '/painel/clientes', as: 'u_marta' });
     const row = (await screen.findByText('Acme Moçambique')).closest('tr')!;
     expect(row).toHaveTextContent('Empresa');
     expect(row).not.toHaveTextContent('Particular');
   });
 
   it('nega o acesso a quem não é platform_admin', async () => {
-    renderApp({ route: '/painel/empresas', as: 'u_ana' });
+    renderApp({ route: '/painel/clientes', as: 'u_ana' });
     // O guard de permissão mostra a página 403 «Sem permissão».
     expect(await screen.findByRole('heading', { name: 'Sem permissão' })).toBeInTheDocument();
     expect(screen.queryByText('Acme Moçambique')).toBeNull();
   });
 
-  it('desativa e reativa uma empresa com confirmação (T-BE-21)', async () => {
-    const user = userEvent.setup();
+  it('reencaminha o endereço antigo `/painel/empresas` (T-BE-28)', async () => {
     renderApp({ route: '/painel/empresas', as: 'u_marta' });
+    expect(await screen.findByText('Acme Moçambique')).toBeInTheDocument();
+  });
+
+  it('reencaminha o endereço antigo de um cliente, com o id (T-BE-28)', async () => {
+    renderApp({ route: '/painel/empresas/co_acme', as: 'u_marta' });
+    expect(await screen.findByLabelText('Nome do cliente')).toHaveValue('Acme Moçambique');
+  });
+
+  it('desativa e reativa um cliente com confirmação (T-BE-21)', async () => {
+    const user = userEvent.setup();
+    renderApp({ route: '/painel/clientes', as: 'u_marta' });
     await screen.findByText('Acme Moçambique');
 
-    // Acme começa ativa: a linha mostra o botão «Desativar».
+    // Acme começa ativo: a linha mostra o botão «Desativar».
     const acmeRow = screen.getByText('Acme Moçambique').closest('tr')!;
-    expect(acmeRow).toHaveTextContent('Ativa');
+    expect(acmeRow).toHaveTextContent('Ativo');
     await user.click(acmeRow.querySelector('button')!);
 
     // Confirmação com o aviso completo.
     const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveTextContent(/Desativar esta empresa\?/);
+    expect(dialog).toHaveTextContent(/Desativar este cliente\?/);
     expect(dialog).toHaveTextContent(/os cartões respondem com a página neutra 404/i);
     await user.click(within(dialog).getByRole('button', { name: 'Desativar' }));
 
-    // Depois da mutação: badge «Inativa» e botão passa a «Reativar». Audit registada.
-    expect(await screen.findByText('Empresa desativada.')).toBeInTheDocument();
+    // Depois da mutação: badge «Inativo» e botão passa a «Reativar». Audit registada.
+    expect(await screen.findByText('Cliente desativado.')).toBeInTheDocument();
     const acmeRowAfter = screen.getByText('Acme Moçambique').closest('tr')!;
-    expect(acmeRowAfter).toHaveTextContent('Inativa');
+    expect(acmeRowAfter).toHaveTextContent('Inativo');
     expect(getDb().companies.find((c) => c.id === 'co_acme')?.status).toBe('inactive');
     expect(getDb().audit[0]).toMatchObject({ action: 'company.status_changed', target: 'Acme Moçambique' });
   });
@@ -53,7 +63,7 @@ describe('CompaniesPage', () => {
 describe('ResetAdminMfaDialog', () => {
   async function abrirDialogo() {
     const user = userEvent.setup();
-    renderApp({ route: '/painel/empresas', as: 'u_marta' });
+    renderApp({ route: '/painel/clientes', as: 'u_marta' });
     await screen.findByText('Acme Moçambique');
     await user.click(screen.getByRole('button', { name: 'Repor MFA de um administrador' }));
     await screen.findByRole('dialog');
@@ -76,7 +86,7 @@ describe('ResetAdminMfaDialog', () => {
     await user.type(screen.getByLabelText('Email do administrador'), 'edu.editor@acme.test');
     await user.click(screen.getByRole('button', { name: 'Repor MFA' }));
 
-    expect(await screen.findByText('Não há nenhum administrador de empresa com este email.')).toBeInTheDocument();
+    expect(await screen.findByText('Não há nenhum administrador com este email.')).toBeInTheDocument();
     expect(getDb().users.find((candidate) => candidate.id === 'u_edu')?.totpSecret).toBeNull();
   });
 
@@ -89,7 +99,7 @@ describe('ResetAdminMfaDialog', () => {
   });
 
   it('o company_admin não tem este ecrã', async () => {
-    renderApp({ route: '/painel/empresas', as: 'u_ana' });
+    renderApp({ route: '/painel/clientes', as: 'u_ana' });
     await screen.findByRole('heading', { name: 'Sem permissão' });
     expect(screen.queryByRole('button', { name: 'Repor MFA de um administrador' })).toBeNull();
   });
@@ -98,24 +108,24 @@ describe('ResetAdminMfaDialog', () => {
 describe('CompanyFormPage', () => {
   it('cria uma empresa e volta à lista', async () => {
     const user = userEvent.setup();
-    renderApp({ route: '/painel/empresas/nova', as: 'u_marta' });
+    renderApp({ route: '/painel/clientes/nova', as: 'u_marta' });
 
-    await user.type(await screen.findByLabelText('Nome da empresa'), 'Gama Serviços');
+    await user.type(await screen.findByLabelText('Nome do cliente'), 'Gama Serviços');
     await user.type(screen.getByLabelText('Email de contacto'), 'geral@gama.test');
     await user.type(screen.getByLabelText('Email do administrador'), 'admin@gama.test');
-    await user.click(screen.getByRole('button', { name: 'Criar empresa' }));
+    await user.click(screen.getByRole('button', { name: 'Criar cliente' }));
 
     expect(await screen.findByText('Gama Serviços')).toBeInTheDocument();
   });
 
   it('mostra o erro do contrato quando o email do administrador já tem conta', async () => {
     const user = userEvent.setup();
-    renderApp({ route: '/painel/empresas/nova', as: 'u_marta' });
+    renderApp({ route: '/painel/clientes/nova', as: 'u_marta' });
 
-    await user.type(await screen.findByLabelText('Nome da empresa'), 'Delta');
+    await user.type(await screen.findByLabelText('Nome do cliente'), 'Delta');
     await user.type(screen.getByLabelText('Email de contacto'), 'geral@delta.test');
     await user.type(screen.getByLabelText('Email do administrador'), 'ana.admin@acme.test');
-    await user.click(screen.getByRole('button', { name: 'Criar empresa' }));
+    await user.click(screen.getByRole('button', { name: 'Criar cliente' }));
 
     expect(await screen.findByText(/Já existe um membro ou convite com este email\./)).toBeInTheDocument();
   });
@@ -123,7 +133,7 @@ describe('CompanyFormPage', () => {
   // T-BE-24: um particular é uma organização de um, e o administrador é o próprio.
   it('cria um cliente particular sem pedir um segundo administrador', async () => {
     const user = userEvent.setup();
-    renderApp({ route: '/painel/empresas/nova', as: 'u_marta' });
+    renderApp({ route: '/painel/clientes/nova', as: 'u_marta' });
 
     await user.selectOptions(await screen.findByLabelText('Tipo de cliente'), 'individual');
     // O campo do administrador desaparece e é substituído pela explicação.
@@ -132,7 +142,7 @@ describe('CompanyFormPage', () => {
 
     await user.type(screen.getByLabelText('Nome do cliente'), 'Joana Macuácua');
     await user.type(screen.getByLabelText('Email de contacto'), 'joana@exemplo.test');
-    await user.click(screen.getByRole('button', { name: 'Criar empresa' }));
+    await user.click(screen.getByRole('button', { name: 'Criar cliente' }));
 
     expect(await screen.findByText('Joana Macuácua')).toBeInTheDocument();
     const created = getDb().companies.find((company) => company.name === 'Joana Macuácua')!;
@@ -146,7 +156,7 @@ describe('CompanyFormPage', () => {
   // T-BE-25: é aqui que o operador decide o que cada cliente tem contratado.
   it('cria um cliente só com os serviços escolhidos', async () => {
     const user = userEvent.setup();
-    renderApp({ route: '/painel/empresas/nova', as: 'u_marta' });
+    renderApp({ route: '/painel/clientes/nova', as: 'u_marta' });
 
     // Por omissão vem tudo contratado: o cliente novo não nasce mutilado.
     const analytics = await screen.findByRole('checkbox', { name: /Estatísticas/ });
@@ -155,10 +165,10 @@ describe('CompanyFormPage', () => {
 
     await user.click(analytics);
     await user.click(screen.getByRole('checkbox', { name: /Personalização/ }));
-    await user.type(screen.getByLabelText('Nome da empresa'), 'Gráfica Zambeze');
+    await user.type(screen.getByLabelText('Nome do cliente'), 'Gráfica Zambeze');
     await user.type(screen.getByLabelText('Email de contacto'), 'geral@zambeze.test');
     await user.type(screen.getByLabelText('Email do administrador'), 'admin@zambeze.test');
-    await user.click(screen.getByRole('button', { name: 'Criar empresa' }));
+    await user.click(screen.getByRole('button', { name: 'Criar cliente' }));
 
     expect(await screen.findByText('Gráfica Zambeze')).toBeInTheDocument();
     const created = getDb().companies.find((company) => company.name === 'Gráfica Zambeze')!;
@@ -167,13 +177,13 @@ describe('CompanyFormPage', () => {
 
   it('tirar um serviço fica registado na auditoria com o que mudou', async () => {
     const user = userEvent.setup();
-    renderApp({ route: '/painel/empresas/co_beta', as: 'u_marta' });
+    renderApp({ route: '/painel/clientes/co_beta', as: 'u_marta' });
 
-    await screen.findByLabelText('Nome da empresa');
+    await screen.findByLabelText('Nome do cliente');
     await user.click(screen.getByRole('checkbox', { name: /Estatísticas/ }));
     await user.click(screen.getByRole('button', { name: 'Guardar alterações' }));
 
-    expect(await screen.findByText('Empresa guardada.')).toBeInTheDocument();
+    expect(await screen.findByText('Cliente guardado.')).toBeInTheDocument();
     const beta = getDb().companies.find((company) => company.id === 'co_beta')!;
     expect(beta.services).not.toContain('analytics');
     // Os dados do cliente ficam: tirar um serviço restringe o painel, não apaga nada.
@@ -184,9 +194,9 @@ describe('CompanyFormPage', () => {
 
   it('não deixa passar a particular uma empresa com vários membros', async () => {
     const user = userEvent.setup();
-    renderApp({ route: '/painel/empresas/co_acme', as: 'u_marta' });
+    renderApp({ route: '/painel/clientes/co_acme', as: 'u_marta' });
 
-    await screen.findByLabelText('Nome da empresa');
+    await screen.findByLabelText('Nome do cliente');
     await user.selectOptions(screen.getByLabelText('Tipo de cliente'), 'individual');
     await user.click(screen.getByRole('button', { name: 'Guardar alterações' }));
 
@@ -196,9 +206,9 @@ describe('CompanyFormPage', () => {
 
   it('carrega e edita uma empresa existente', async () => {
     const user = userEvent.setup();
-    renderApp({ route: '/painel/empresas/co_beta', as: 'u_marta' });
+    renderApp({ route: '/painel/clientes/co_beta', as: 'u_marta' });
 
-    const name = await screen.findByLabelText('Nome da empresa');
+    const name = await screen.findByLabelText('Nome do cliente');
     expect(name).toHaveValue('Beta Logística');
     // O email do administrador não aparece na edição.
     expect(screen.queryByLabelText('Email do administrador')).toBeNull();

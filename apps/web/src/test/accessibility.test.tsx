@@ -86,7 +86,7 @@ describe('acessibilidade do painel', () => {
   });
 
   it('empresas, para o platform_admin', async () => {
-    renderApp({ route: '/painel/empresas', as: 'u_marta' });
+    renderApp({ route: '/painel/clientes', as: 'u_marta' });
     await screen.findByText('Acme Moçambique');
     await expectNoAxeViolations();
   });

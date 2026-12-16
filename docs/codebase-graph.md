@@ -100,7 +100,8 @@ Testes: `totp.test.ts`, `vcard.test.ts`, `vcf-download.test.ts`, `handlers/*.tes
 |----------|---------|------------|
 | `main.tsx` | Entrada: arranca a API simulada (dev/e2e); ramifica por caminho — `/c/:token` e `/p/:slug` renderizam a página pública (import estático relativo de `features/public-card/mount`), o resto carrega o painel por `import()` | `./features/public-card/mount` (estático), `@/mocks/browser` e `@/app/entry` (por `import()`) |
 | `app/entry.tsx` | `renderPanel` | `providers`, `query-client`, `router`, `session-events`, `theme` |
-| `app/routes.tsx`, `app/router.ts` | `routes`, `createRouter` | guards, páginas de erro, `app-shell` |
+| `app/routes.tsx`, `app/router.ts` | `routes`, `createRouter` | guards, páginas de erro, `app-shell`, `legacy-redirects` |
+| `app/legacy-redirects.tsx` | `RedirecionarEmpresas`: `/painel/empresas` e `/painel/empresas/<id>` reencaminhados para `/painel/clientes` depois de a secção mudar de nome (T-BE-28). A permissão é verificada na rota de destino | `react-router` |
 | `app/guards.tsx` | `RequireAuth`, `RequireGuest`, `RequirePermission` | `session`, `session-events`, `error-pages`, `shared/permissions` |
 | `app/app-shell.tsx` | `AppShell` (menu por papel, seletor de tema, terminar sessão) | `nav-items`, `session`, `theme-toggle`, `use-sign-out`, `shared/permissions` |
 | `app/error-pages.tsx` | `ForbiddenPage`, `NotFoundPage`, `ServerErrorPage`, `SessionExpiredPage` | `session-events`, `i18n/panel/error-pages`, `ui/button` |

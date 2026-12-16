@@ -43,7 +43,7 @@ export function DashboardPage() {
     { show: usePermission('cards.view'), to: '/painel/cartoes', label: dashboardTexts.shortcuts.cards, icon: IdCard },
     { show: usePermission('profiles.view'), to: '/painel/perfis', label: dashboardTexts.shortcuts.profiles, icon: UserRound },
     { show: usePermission('members.manage'), to: '/painel/membros', label: dashboardTexts.shortcuts.members, icon: Users },
-    { show: usePermission('companies.manage'), to: '/painel/empresas', label: dashboardTexts.shortcuts.companies, icon: Building2 },
+    { show: usePermission('companies.manage'), to: '/painel/clientes', label: dashboardTexts.shortcuts.companies, icon: Building2 },
     { show: usePermission('analytics.view'), to: '/painel/estatisticas', label: dashboardTexts.shortcuts.analytics, icon: ChartColumn },
     { show: usePermission('audit.view'), to: '/painel/auditoria', label: dashboardTexts.shortcuts.audit, icon: ScrollText },
   ];
