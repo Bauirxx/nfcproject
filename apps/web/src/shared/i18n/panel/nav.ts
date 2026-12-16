@@ -10,6 +10,8 @@ export const navTexts = {
     dashboard: 'Painel',
     companies: 'Clientes',
     inventory: 'Inventário',
+    redirects: 'Redirecionamentos',
+    domains: 'Domínios',
     access: 'Acessos',
     members: 'Membros',
     cards: 'Cartões',

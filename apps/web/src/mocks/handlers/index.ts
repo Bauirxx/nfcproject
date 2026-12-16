@@ -13,6 +13,7 @@ import { inventoryHandlers } from './inventory';
 import { memberHandlers } from './members';
 import { profileHandlers } from './profiles';
 import { publicHandlers } from './public';
+import { redirectHandlers } from './redirects';
 import { uploadHandlers } from './uploads';
 
 export const handlers: HttpHandler[] = [
@@ -27,6 +28,7 @@ export const handlers: HttpHandler[] = [
   ...auditHandlers,
   ...inventoryHandlers,
   ...accessHandlers,
+  ...redirectHandlers,
   ...publicHandlers,
   http.all('/api/*', () => failure(404, 'not_found')),
 ];

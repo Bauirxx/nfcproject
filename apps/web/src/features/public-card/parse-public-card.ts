@@ -1,7 +1,7 @@
 // Validação da resposta pública sem Zod (ADR-0003: a página pública não carrega Zod).
 // Guarda de tipo manual mais saneamento das cores do tema.
 import { CONTACT_TYPES, DEFAULT_THEME, SOCIAL_PLATFORM_KEYS, type ContactType, type SocialPlatform } from '@nfc-business/shared/constants';
-import { isHexColor } from '@nfc-business/shared/validators';
+import { isHexColor, isRedirectUrlShape } from '@nfc-business/shared/validators';
 import type { ProfileTheme, PublicCard } from '@nfc-business/shared/schemas';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -56,8 +56,15 @@ export function parsePublicCard(data: unknown): PublicCard | null {
   if (typeof data.profileId !== 'string' || typeof data.displayName !== 'string' || data.displayName.trim() === '') {
     return null;
   }
+  // O destino do encaminhamento é validado aqui outra vez, no cliente, e não só no servidor: é este valor
+  // que vai para um `window.location` (T-BE-29). Qualquer coisa que não seja um https sem porta cai para o
+  // modo normal, e o visitante vê a página de perfil em vez de ir parar a sítio nenhum.
+  const redirectUrl = typeof data.redirectUrl === 'string' && isRedirectUrlShape(data.redirectUrl) ? data.redirectUrl : null;
+  const mode = data.mode === 'redirect' && redirectUrl !== null ? 'redirect' : 'profile';
   return {
     profileId: data.profileId,
+    mode,
+    redirectUrl: mode === 'redirect' ? redirectUrl : null,
     displayName: data.displayName,
     title: stringOrNull(data.title),
     company: stringOrNull(data.company),

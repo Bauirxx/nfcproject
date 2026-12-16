@@ -14,6 +14,8 @@ const target: PublicTarget = {
   slug: 'paula-machava',
   card: {
     profileId: 'p_1',
+    mode: 'profile',
+    redirectUrl: null,
     displayName: 'Paula Machava',
     title: null,
     company: null,

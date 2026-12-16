@@ -89,6 +89,8 @@ delete from app.audit_logs where company_id in (select id from app.companies whe
 -- Os lotes do inventário não pertencem a nenhuma organização, por isso não saem com elas (T-BE-26).
 delete from app.card_units where lot_id in (select id from app.card_lots where reference like 'L-VER-%');
 delete from app.card_lots where reference like 'L-VER-%';
+-- Os domínios de destino não pertencem a nenhuma organização (T-BE-29): saem pelo nome.
+delete from app.redirect_domains where domain like 'destino-%.exemplo.test';
 with apagadas as (delete from app.companies where name like 'Verificacao %' returning 1) select count(*) from apagadas;
 alter table app.audit_logs enable trigger audit_logs_no_change;
 commit;
@@ -237,6 +239,11 @@ verificar 'mas continua a ver os cartões vendidos (dados de operação)' 'sim' 
 verificar 'o motivo da delegação ficou na auditoria' 'sim' \
   "$(como_postgres "select count(*) > 0 from app.audit_logs where action = 'access.granted' and metadata->>'reason' <> ''" | tail -1 | tr -d '[:space:]' | sed 's/^t$/sim/;s/^f$/nao/')"
 
+
+# T-BE-29: a lista de domínios de destino é da plataforma. O cliente lê-a (precisa de saber o que é aceite)
+# e não lhe escreve. Um `insert` que a RLS não autoriza é recusado com erro, porque há `with check`.
+verificar 'o cliente não acrescenta domínios de destino' 'recusado' \
+  "$(foi_recusado "$(como_backend_na_empresa "$EMPRESA" "insert into app.redirect_domains (domain) values ('rls.exemplo.test');")")"
 verificar 'nenhuma password nem token nos audit_logs' 'nao' \
   "$(como_postgres "select count(*) > 0 from app.audit_logs where (to_jsonb(app.audit_logs.*)::text ~* '(password|secret|bearer |eyJ)')" | tail -1 | tr -d '[:space:]' | sed 's/^t$/sim/;s/^f$/nao/')"
 

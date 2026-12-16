@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   containsHtml,
   containsLink,
+  isAllowedRedirectUrl,
   isAllowedSocialUrl,
   isCardToken,
   isE164,
@@ -9,6 +10,8 @@ import {
   isHexColor,
   isHttpsUrl,
   isMultilineText,
+  isRedirectDomain,
+  isRedirectUrlShape,
   isSingleLineText,
   isSlug,
   isValidNote,
@@ -174,5 +177,65 @@ describe('isValidNote', () => {
     expect(isValidNote('veja example.com')).toBe(false);
     expect(isValidNote('<a href="x">x</a>')).toBe(false);
     expect(isValidNote('texto\u0007')).toBe(false);
+  });
+});
+
+describe('isRedirectDomain', () => {
+  it('aceita um domínio em minúsculas com pelo menos um ponto', () => {
+    expect(isRedirectDomain('exemplo.co.mz')).toBe(true);
+    expect(isRedirectDomain('loja-online.com')).toBe(true);
+  });
+
+  it('rejeita maiúsculas, espaços, esquema, caminho e porta', () => {
+    expect(isRedirectDomain('Exemplo.co.mz')).toBe(false);
+    expect(isRedirectDomain(' exemplo.co.mz')).toBe(false);
+    expect(isRedirectDomain('https://exemplo.co.mz')).toBe(false);
+    expect(isRedirectDomain('exemplo.co.mz/loja')).toBe(false);
+    expect(isRedirectDomain('exemplo.co.mz:443')).toBe(false);
+  });
+
+  it('rejeita um nome sem ponto: um destino tem de ser um domínio, não uma palavra', () => {
+    expect(isRedirectDomain('localhost')).toBe(false);
+    expect(isRedirectDomain('mz')).toBe(false);
+  });
+});
+
+describe('isRedirectUrlShape', () => {
+  it('aceita https sem porta nem credenciais', () => {
+    expect(isRedirectUrlShape('https://exemplo.co.mz/loja')).toBe(true);
+  });
+
+  it('rejeita http, javascript e data', () => {
+    expect(isRedirectUrlShape('http://exemplo.co.mz')).toBe(false);
+    expect(isRedirectUrlShape('javascript:alert(1)')).toBe(false);
+    expect(isRedirectUrlShape('data:text/html,<b>x</b>')).toBe(false);
+  });
+
+  it('rejeita credenciais e porta explícita: o visitante vê o destino e não deve ser enganado por ele', () => {
+    expect(isRedirectUrlShape('https://banco.co.mz@mau.example')).toBe(false);
+    expect(isRedirectUrlShape('https://banco.co.mz:8443')).toBe(false);
+  });
+
+  it('rejeita um endereço acima do limite de tamanho', () => {
+    expect(isRedirectUrlShape(`https://exemplo.co.mz/${'a'.repeat(300)}`)).toBe(false);
+  });
+});
+
+describe('isAllowedRedirectUrl', () => {
+  const domains = ['exemplo.co.mz', 'loja.test'];
+
+  it('aceita o próprio domínio e os seus subdomínios', () => {
+    expect(isAllowedRedirectUrl('https://exemplo.co.mz/loja', domains)).toBe(true);
+    expect(isAllowedRedirectUrl('https://www.exemplo.co.mz/loja', domains)).toBe(true);
+  });
+
+  it('não aceita um domínio que apenas termine no texto do permitido', () => {
+    expect(isAllowedRedirectUrl('https://naoexemplo.co.mz', domains)).toBe(false);
+    expect(isAllowedRedirectUrl('https://exemplo.co.mz.mau.example', domains)).toBe(false);
+  });
+
+  it('com a lista vazia não há destino permitido', () => {
+    expect(isAllowedRedirectUrl('https://exemplo.co.mz', [])).toBe(false);
+    expect(isAllowedRedirectUrl('https://exemplo.co.mz', ['', '  '])).toBe(false);
   });
 });

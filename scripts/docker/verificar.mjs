@@ -959,6 +959,75 @@ try {
   // Os dados privados do cliente continuam a ser dele: nem o operador nem a delegação mudam os endpoints.
   igual((await plataforma.pedir('/api/profiles')).status, 403, 'o operador não lista perfis, com ou sem delegação');
   igual((await regresso.pedir('/api/profiles')).status, 200, 'e o cliente continua a ver os seus');
+
+  // ------------------------------------------------------------------------------------------------
+  secao('13. Modo de redirecionamento do cartão (T-BE-29)');
+
+  // A lista de domínios de destino é da plataforma. Um cliente não aprova domínios a si próprio.
+  igual((await editor.pedir('/api/redirect-domains', { metodo: 'POST', corpo: { domain: 'exemplo.test' } })).status, 403,
+    'o cliente não aprova domínios de destino');
+  const DOMINIO_DESTINO = `destino-${SUFIXO}.exemplo.test`;
+  const aprovado = await plataforma.pedir('/api/redirect-domains', {
+    metodo: 'POST',
+    corpo: { domain: DOMINIO_DESTINO, note: 'Aprovado pela verificação funcional.' },
+  });
+  igual(aprovado.status, 201, 'o operador aprova um domínio de destino');
+  igual((await editor.pedir('/api/redirect-domains')).status, 200, 'e quem gere cartões lê a lista');
+
+  // Com o domínio aprovado, o cartão passa a encaminhar — e o token gravado no chip não é tocado.
+  const antesDoDestino = (await editor.pedir(`/api/cards/${paraEventos.dados?.id}`)).dados;
+  igual(antesDoDestino?.mode, 'profile', 'um cartão vive em modo perfil até alguém dizer o contrário');
+  const destinoForaDaLista = await editor.pedir(`/api/cards/${paraEventos.dados?.id}/redirect`, {
+    metodo: 'POST',
+    corpo: { url: 'https://nao-aprovado.exemplo.test/loja' },
+  });
+  igual(destinoForaDaLista.status, 409, 'um destino fora da lista aprovada é recusado');
+  igual(destinoForaDaLista.dados?.error?.code, 'redirect_domain_not_allowed', 'com um código que diz porquê');
+  igual(
+    (await editor.pedir(`/api/cards/${paraEventos.dados?.id}/redirect`, { metodo: 'POST', corpo: { url: `${BASE}/loja` } }))
+      .status,
+    409,
+    'e a própria plataforma também: um cartão não aponta para si mesmo',
+  );
+  const comDestino = await editor.pedir(`/api/cards/${paraEventos.dados?.id}/redirect`, {
+    metodo: 'POST',
+    corpo: { url: `https://${DOMINIO_DESTINO}/loja` },
+  });
+  igual(comDestino.status, 200, 'um destino num domínio aprovado é aceite');
+  igual(comDestino.dados?.mode, 'redirect', 'e o cartão passa a modo de redirecionamento');
+  igual(comDestino.dados?.token, antesDoDestino?.token, 'o token gravado no chip não muda (ADR-0026)');
+
+  // A página pública passa o destino; a plataforma **não** responde com um 302, mostra para onde vai.
+  const publicoRedirect = await publico(`/api/public/cards/${tokenAtivo}`);
+  igual(publicoRedirect.status, 200, 'a página pública continua a responder 200, não um 302');
+  igual(publicoRedirect.dados?.mode, 'redirect', 'com o modo no contrato público');
+  igual(publicoRedirect.dados?.redirectUrl, `https://${DOMINIO_DESTINO}/loja`, 'e o destino, para o visitante o ver antes de ir');
+  certo(!/company_id|companyId/.test(publicoRedirect.texto), 'e sem campos internos, como qualquer página pública');
+
+  // Retirar o domínio da lista não desliga os destinos já definidos — impede apenas novos.
+  const idDominioDestino = (await plataforma.pedir('/api/redirect-domains')).dados?.items?.find(
+    (entrada) => entrada.domain === DOMINIO_DESTINO,
+  )?.id;
+  igual((await plataforma.pedir(`/api/redirect-domains/${idDominioDestino}`, { metodo: 'DELETE' })).status, 200,
+    'o operador retira o domínio da lista');
+  igual((await publico(`/api/public/cards/${tokenAtivo}`)).dados?.mode, 'redirect',
+    'e o cartão que já apontava para lá continua a apontar');
+  igual(
+    (await editor.pedir(`/api/cards/${paraEventos.dados?.id}/redirect`, {
+      metodo: 'POST',
+      corpo: { url: `https://${DOMINIO_DESTINO}/outra` },
+    })).status,
+    409,
+    'mas já não se define um destino novo nesse domínio',
+  );
+
+  // O perfil é o destino de reserva: voltar atrás é sempre possível.
+  igual((await editor.pedir(`/api/cards/${paraEventos.dados?.id}/redirect/clear`, { metodo: 'POST' })).dados?.mode, 'profile',
+    'o cartão volta a mostrar o perfil');
+  igual((await publico(`/api/public/cards/${tokenAtivo}`)).dados?.redirectUrl, null,
+    'e a página pública deixa de trazer destino');
+  igual((await plataforma.pedir('/api/audit?action=card.redirect_set&pageSize=5')).dados?.items?.[0]?.action,
+    'card.redirect_set', 'a mudança de destino fica na auditoria (regra 11)');
 } catch (erro) {
   if (erro instanceof LimiteAtingido) {
     await limpar();

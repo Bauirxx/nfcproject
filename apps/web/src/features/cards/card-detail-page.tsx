@@ -19,6 +19,7 @@ import { formatDateTime } from '@/shared/i18n/format';
 import { cardHistoryLabels, cardTexts } from '@/shared/i18n/panel/cards';
 import { commonTexts } from '@/shared/i18n/panel/common';
 import { passportTexts } from '@/shared/i18n/panel/inventory';
+import { destinationTexts } from '@/shared/i18n/panel/redirects';
 import { useDocumentTitle } from '@/shared/hooks/use-document-title';
 import { CardStatusBadge } from './card-status-badge';
 import { downloadQrPng, downloadQrSvg } from './qr-download';
@@ -28,7 +29,10 @@ import {
   useCardHistoryQuery,
   useCardPassportQuery,
   useCardQuery,
+  useClearCardRedirect,
   useLinkCardUnit,
+  useRedirectDomainsQuery,
+  useSetCardRedirect,
   useProfileOptionsQuery,
   useUnlinkCardUnit,
   useUpdateCard,
@@ -178,6 +182,8 @@ export function CardDetailPage() {
         </CardContent>
       </Card>
 
+      <CardDestinationSection card={data} />
+
       <CardPassportSection cardId={data.id} />
 
       {pending ? (
@@ -193,6 +199,99 @@ export function CardDetailPage() {
         />
       ) : null}
     </section>
+  );
+}
+
+/**
+ * Destino do cartão (T-BE-29, ADR-0037): mostrar o perfil ou encaminhar para um endereço do cliente.
+ *
+ * A lista de domínios aprovados é lida aqui e mostrada antes de se escrever o que quer que seja: o cliente
+ * precisa de saber o que é aceite, e não de descobrir pela recusa. A validação a sério é do servidor, que
+ * verifica o domínio contra a mesma lista na transação da escrita.
+ */
+function CardDestinationSection({ card }: { card: CardModel }) {
+  const canManage = usePermission('cards.manage');
+  const domains = useRedirectDomainsQuery();
+  const setRedirect = useSetCardRedirect(card.id);
+  const clearRedirect = useClearCardRedirect(card.id);
+  const [url, setUrl] = useState(card.redirectUrl ?? '');
+
+  const allowed = domains.data?.items ?? [];
+  const redirecting = card.mode === 'redirect';
+
+  return (
+    <Card className="mt-6">
+      <CardHeader>
+        <CardTitle>{destinationTexts.title}</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <p className="text-sm text-muted-foreground">{destinationTexts.description}</p>
+
+        {setRedirect.isError ? <Alert variant="error">{errorMessage(setRedirect.error)}</Alert> : null}
+        {clearRedirect.isError ? <Alert variant="error">{errorMessage(clearRedirect.error)}</Alert> : null}
+
+        {redirecting ? (
+          <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_1fr]">
+            <dt className="text-muted-foreground">{destinationTexts.current}</dt>
+            <dd className="break-all font-mono text-xs">{card.redirectUrl}</dd>
+          </dl>
+        ) : (
+          <p className="text-sm text-muted-foreground">{destinationTexts.modeProfile}</p>
+        )}
+
+        {canManage ? (
+          card.profileId === null ? (
+            <Alert variant="warning">{destinationTexts.needsProfile}</Alert>
+          ) : (
+            <>
+              {allowed.length === 0 ? (
+                <Alert variant="warning">{destinationTexts.allowedEmpty}</Alert>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  {destinationTexts.allowedHint(allowed.map((entry) => entry.domain).join(', '))}
+                </p>
+              )}
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="min-w-72 flex-1">
+                  <label className="mb-1 block text-sm font-medium" htmlFor="card-redirect-url">
+                    {destinationTexts.urlLabel}
+                  </label>
+                  <Input
+                    id="card-redirect-url"
+                    value={url}
+                    placeholder={destinationTexts.urlPlaceholder}
+                    inputMode="url"
+                    onChange={(event) => setUrl(event.target.value)}
+                  />
+                </div>
+                <Button
+                  disabled={setRedirect.isPending || url.trim() === '' || allowed.length === 0}
+                  onClick={() =>
+                    setRedirect.mutate(url.trim(), { onSuccess: () => toast.success(destinationTexts.saved) })
+                  }
+                >
+                  {setRedirect.isPending ? <Spinner className="size-4" /> : null}
+                  {destinationTexts.save}
+                </Button>
+                {redirecting ? (
+                  <Button
+                    variant="outline"
+                    disabled={clearRedirect.isPending}
+                    onClick={() =>
+                      clearRedirect.mutate(undefined, { onSuccess: () => toast.success(destinationTexts.cleared) })
+                    }
+                  >
+                    {clearRedirect.isPending ? <Spinner className="size-4" /> : null}
+                    {destinationTexts.clear}
+                  </Button>
+                ) : null}
+              </div>
+              <p className="text-xs text-muted-foreground">{destinationTexts.interstitial}</p>
+            </>
+          )
+        ) : null}
+      </CardContent>
+    </Card>
   );
 }
 

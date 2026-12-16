@@ -14,7 +14,7 @@ import { MOCK_TOKENS, MOCK_USERS } from './credentials';
 import type { DbAuditEntry, DbCard, DbCardHistoryEntry, DbProfile, DbShare, DbUser, MockDb } from './db';
 
 /** Muda sempre que a forma dos dados muda: os dados guardados com outra versão são substituídos. */
-export const DB_VERSION = 4;
+export const DB_VERSION = 8;
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -225,6 +225,8 @@ export function createSeed(now: number): MockDb {
     label,
     token,
     status,
+    mode: 'profile',
+    redirectUrl: null,
     profileId,
     demoWeight,
     history: entries,
@@ -393,6 +395,8 @@ export function createSeed(now: number): MockDb {
     cardUnits: [],
     cardAssignments: [],
     accessGrants: [],
+    // A lista de domínios de destino também: aprovar um domínio é um ato do operador (T-BE-29).
+    redirectDomains: [],
     profiles,
     shares,
     audit,

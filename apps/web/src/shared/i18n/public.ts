@@ -39,5 +39,14 @@ export const publicTexts = {
     failed: 'Não foi possível abrir o envio. Tente novamente.',
     panel: 'Abrir o painel',
   },
+  /** Ecrã intermédio do modo de redirecionamento (T-BE-29, ADR-0037). */
+  redirect: {
+    title: 'A encaminhar…',
+    heading: (name: string) => `${name} escolheu levá-lo a outro endereço`,
+    destination: 'Destino',
+    go: 'Ir agora',
+    stay: (name: string) => `Ver antes o cartão de ${name}`,
+    hint: 'Se a página não abrir, use o botão.',
+  },
   footer: 'Cartão de visita digital · NFC Business',
 } as const;

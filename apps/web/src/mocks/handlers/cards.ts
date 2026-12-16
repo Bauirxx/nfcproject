@@ -11,15 +11,18 @@ import {
 import {
   cardCreateRequestSchema,
   cardListQuerySchema,
+  cardRedirectRequestSchema,
   cardUnitLinkRequestSchema,
   cardUpdateRequestSchema,
   type Card,
   type CardHistory,
   type CardPassport,
 } from '@nfc-business/shared/schemas';
+import { isAllowedRedirectUrl } from '@nfc-business/shared/validators';
 import { nextId, randomToken, type DbCard, type DbProfile, type DbUser, type MockDb } from '../db';
 import { isoNow, recordAudit } from '../domain';
 import { toAssignment } from './inventory';
+import { allowedDomains } from './redirects';
 import { fail, json, paginate, readBody, readQuery, requireCompany, requirePermission, route } from './http';
 
 const STATUS_AFTER: Record<CardAction, CardStatus> = {
@@ -55,6 +58,8 @@ export function toCard(db: MockDb, card: DbCard): Card {
     token: card.token,
     chipUrl: `${location.origin}/c/${card.token}`,
     status: card.status,
+    mode: card.mode,
+    redirectUrl: card.redirectUrl,
     profileId: card.profileId,
     profileName: profileNameOf(db, card.profileId),
     createdAt: card.createdAt,
@@ -127,6 +132,8 @@ export const cardHandlers: HttpHandler[] = [
       // 128 bits aleatórios em base64url: 22 caracteres (CLAUDE.md, regra 4).
       token: randomToken(16),
       status: 'inactive',
+      mode: 'profile',
+      redirectUrl: null,
       profileId: profile?.id ?? null,
       demoWeight: 0,
       history: [],
@@ -215,6 +222,35 @@ export const cardHandlers: HttpHandler[] = [
     assignment.cardId = card.id;
     recordAudit(db, actor, 'card.unit_linked', assignment.serial);
     return json(toAssignment(db, assignment));
+  }),
+
+  // Modo de redirecionamento (T-BE-29, ADR-0037): mesmas quatro verificações do backend, pela mesma ordem.
+  route('post', '/api/cards/:id/redirect', async ({ db, request, param }) => {
+    const actor = requirePermission(db, 'cards.manage');
+    const companyId = requireCompany(actor);
+    const card = cardOr404(db, companyId, param('id'));
+    const body = await readBody(request, cardRedirectRequestSchema);
+    if (card.profileId === null) fail(409, 'card_without_profile');
+    if (!isAllowedRedirectUrl(body.url, allowedDomains(db))) fail(409, 'redirect_domain_not_allowed');
+    // A origem da própria plataforma: na simulação é a do navegador.
+    if (new URL(body.url).hostname.toLowerCase() === location.hostname.toLowerCase()) fail(409, 'redirect_loop');
+    card.mode = 'redirect';
+    card.redirectUrl = body.url;
+    addHistory(card, 'redirect_set', actor);
+    recordAudit(db, actor, 'card.redirect_set', card.label);
+    return json(toCard(db, card));
+  }),
+
+  route('post', '/api/cards/:id/redirect/clear', ({ db, param }) => {
+    const actor = requirePermission(db, 'cards.manage');
+    const companyId = requireCompany(actor);
+    const card = cardOr404(db, companyId, param('id'));
+    if (card.mode === 'redirect') {
+      card.mode = 'profile';
+      addHistory(card, 'redirect_cleared', actor);
+      recordAudit(db, actor, 'card.redirect_cleared', card.label);
+    }
+    return json(toCard(db, card));
   }),
 
   route('post', '/api/cards/:id/unit/unlink', ({ db, param }) => {

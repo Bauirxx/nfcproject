@@ -10,6 +10,8 @@ function row(overrides: Partial<PublicCardRow> = {}): PublicCardRow {
     card_id: 'c_1',
     token: TOKEN,
     company_id: 'co_acme',
+    mode: 'profile',
+    redirect_url: null,
     profile_id: 'p_1',
     slug: 'paula-machava',
     display_name: 'Paula Machava',
@@ -44,6 +46,8 @@ describe('toPublicCard', () => {
       contacts: [{ type: 'phone', value: '+258841234567' }],
       socialLinks: [{ platform: 'linkedin', url: 'https://www.linkedin.com/in/paula' }],
       theme: { ...DEFAULT_THEME },
+      mode: 'profile',
+      redirectUrl: null,
     });
     // O company_id nunca faz parte do contrato público.
     expect(JSON.stringify(card)).not.toContain('co_acme');
@@ -95,5 +99,32 @@ describe('PublicCardService.find', () => {
     expect(vcf).toContain('FN:Paula Machava');
     expect(vcf).toContain(`URL;TYPE=x-nfc-card:https://app.exemplo.com/c/${TOKEN}`);
     expect(service.buildVcf(target!, null)).not.toContain('x-nfc-card');
+  });
+});
+
+describe('modo do cartão na página pública (T-BE-29)', () => {
+  it('em modo redirecionamento, o destino sai no contrato público', () => {
+    const card = toPublicCard(row({ mode: 'redirect', redirect_url: 'https://exemplo.co.mz/loja' }));
+    expect(card).toMatchObject({ mode: 'redirect', redirectUrl: 'https://exemplo.co.mz/loja' });
+  });
+
+  it('um modo fora da lista fechada lê-se como perfil, não propaga para o contrato', () => {
+    const card = toPublicCard(row({ mode: 'inventado' as never, redirect_url: 'https://exemplo.co.mz' }));
+    expect(card).toMatchObject({ mode: 'profile', redirectUrl: null });
+  });
+
+  it('um destino gravado que já não passa na validação faz o cartão voltar ao perfil', () => {
+    // A lista de domínios pode mudar depois de o destino ser gravado; o perfil é sempre o destino de reserva.
+    for (const url of ['http://exemplo.co.mz', 'javascript:alert(1)', 'https://exemplo.co.mz:8443']) {
+      const card = toPublicCard(row({ mode: 'redirect', redirect_url: url }));
+      expect(card).toMatchObject({ mode: 'profile', redirectUrl: null });
+    }
+  });
+
+  it('modo redirecionamento sem destino nenhum também volta ao perfil', () => {
+    expect(toPublicCard(row({ mode: 'redirect', redirect_url: null }))).toMatchObject({
+      mode: 'profile',
+      redirectUrl: null,
+    });
   });
 });

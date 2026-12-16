@@ -3,6 +3,7 @@
 import type {
   AuditAction,
   CardHistoryAction,
+  CardMode,
   CardStatus,
   CardUnitStatus,
   Role,
@@ -63,12 +64,23 @@ export interface DbCard {
   label: string;
   token: string;
   status: CardStatus;
+  /** O que a página pública faz com o cartão: mostra o perfil ou encaminha (T-BE-29). */
+  mode: CardMode;
+  /** Guardado mesmo no modo `profile`, para se poder voltar atrás sem reescrever o endereço. */
+  redirectUrl: string | null;
   profileId: string | null;
   /** Peso da atividade de demonstração nas estatísticas; 0 nos cartões criados durante a simulação. */
   demoWeight: number;
   history: DbCardHistoryEntry[];
   createdAt: string;
   updatedAt: string;
+}
+/** Domínio de destino aprovado pela plataforma para o modo de redirecionamento (T-BE-29). */
+export interface DbRedirectDomain {
+  id: string;
+  domain: string;
+  note: string | null;
+  createdAt: string;
 }
 
 /** Lote comprado pela plataforma (T-BE-26). */
@@ -202,6 +214,7 @@ export interface MockDb {
   cardUnits: DbCardUnit[];
   cardAssignments: DbCardAssignment[];
   accessGrants: DbAccessGrant[];
+  redirectDomains: DbRedirectDomain[];
   profiles: DbProfile[];
   shares: DbShare[];
   audit: DbAuditEntry[];

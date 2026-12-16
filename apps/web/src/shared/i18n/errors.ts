@@ -41,7 +41,12 @@ const byCode: Record<string, string> = {
   mfa_reset_unavailable: 'Não foi possível repor a verificação em dois passos. Tente novamente mais tarde.',
   cannot_change_self: 'Não pode fazer esta ação na sua própria conta.',
   profile_without_card: 'Este perfil ainda não tem um cartão ativo para partilhar.',
+  card_without_profile: 'Este cartão ainda não tem um perfil associado.',
   upload_rejected: 'A imagem não foi aceite. Use JPEG, PNG ou WebP até 2 MB.',
+  /** T-BE-29: o destino do redirecionamento tem de estar na lista de domínios permitidos. */
+  redirect_domain_not_allowed:
+    'Este endereço não está na lista de domínios permitidos. Peça ao operador da plataforma para o acrescentar.',
+  redirect_loop: 'O cartão não pode redirecionar para a própria plataforma.',
   csrf_invalid: 'O pedido não pôde ser validado. Atualize a página e tente novamente.',
 };
 

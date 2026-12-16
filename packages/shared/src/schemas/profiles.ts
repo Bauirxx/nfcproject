@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  CARD_MODES,
   CONTACT_TYPES,
   LIMITS,
   PUBLIC_EVENT_TYPES,
@@ -189,6 +190,12 @@ export type PublicSocialLink = z.infer<typeof publicSocialLinkSchema>;
 
 export const publicCardSchema = z.object({
   profileId: idSchema,
+  /**
+   * Modo do cartão (T-BE-29, ADR-0037). No modo `redirect` a página mostra para onde vai e encaminha a
+   * seguir; o perfil continua a vir todo, porque é o destino de reserva se o endereço tiver morrido.
+   */
+  mode: z.enum(CARD_MODES).default('profile'),
+  redirectUrl: z.string().nullable().default(null),
   displayName: z.string(),
   title: z.string().nullable(),
   company: z.string().nullable(),

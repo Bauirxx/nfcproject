@@ -29,6 +29,13 @@ export type CardStatus = (typeof CARD_STATUSES)[number];
 export const CARD_UNIT_STATUSES = ['stock', 'assigned', 'returned', 'damaged', 'retired'] as const;
 export type CardUnitStatus = (typeof CARD_UNIT_STATUSES)[number];
 
+/**
+ * O que a página pública faz com um cartão ativo (T-BE-29, ADR-0037): mostra o perfil, ou encaminha para um
+ * destino aprovado. Mesmo no modo `redirect` o perfil continua a existir — é o destino de reserva.
+ */
+export const CARD_MODES = ['profile', 'redirect'] as const;
+export type CardMode = (typeof CARD_MODES)[number];
+
 export const CARD_ACTIONS = ['activate', 'deactivate', 'lost', 'block'] as const;
 export type CardAction = (typeof CARD_ACTIONS)[number];
 
@@ -45,6 +52,8 @@ export const CARD_HISTORY_ACTIONS = [
   'updated',
   'profile_linked',
   'profile_unlinked',
+  'redirect_set',
+  'redirect_cleared',
   'activated',
   'deactivated',
   'lost',
@@ -121,6 +130,12 @@ export const LIMITS = {
   sharesPerHour: 10,
   sharesPerDay: 50,
   pageSizeMax: 100,
+  /**
+   * Destino do modo de redirecionamento (T-BE-29). Bem abaixo do `urlMax`: um destino é um endereço que
+   * alguém escreve à mão num formulário e que vai ser mostrado ao visitante antes de se lá ir.
+   */
+  redirectUrlMax: 300,
+  redirectDomainMax: 253,
 } as const;
 
 /** Ações registadas na auditoria (ADR-0004: lista por confirmar no backend). */
@@ -148,10 +163,14 @@ export const AUDIT_ACTIONS = [
   'card.blocked',
   'card.unit_linked',
   'card.unit_unlinked',
+  'card.redirect_set',
+  'card.redirect_cleared',
   'inventory.lot_created',
   'inventory.units_added',
   'inventory.unit_assigned',
   'inventory.unit_released',
+  'redirect.domain_added',
+  'redirect.domain_removed',
   'access.granted',
   'access.revoked',
   'profile.created',

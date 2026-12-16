@@ -18,11 +18,13 @@ import {
   type AuditAction,
   type CardAction,
   type CardHistoryAction,
+  type CardMode,
   type CardStatus,
 } from '@nfc-business/shared/constants';
 import {
   cardCreateRequestSchema,
   cardListQuerySchema,
+  cardRedirectRequestSchema,
   cardUnitLinkRequestSchema,
   cardUpdateRequestSchema,
   type Card,
@@ -31,10 +33,12 @@ import {
   type CardHistory,
   type CardPage,
   type CardPassport,
+  type CardRedirectRequest,
   type CardUnitLinkRequest,
   type CardUpdateRequest,
 } from '@nfc-business/shared/schemas';
 import { buildCardUrl } from '@nfc-business/shared/links';
+import { isAllowedRedirectUrl, parseHttpsUrl } from '@nfc-business/shared/validators';
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service';
 import { likePattern } from '../audit/audit.controller';
@@ -44,6 +48,7 @@ import type { SessionUser } from '../common/session-user';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { ENV, type Env } from '../config/env';
 import { DatabaseService, type Queryable } from '../database/database.service';
+import { allowedDomains } from '../redirects/redirect-domains.controller';
 
 type CardListQuery = z.output<typeof cardListQuerySchema>;
 
@@ -71,6 +76,8 @@ interface CardRow {
   label: string;
   token: string;
   status: CardStatus;
+  mode: CardMode;
+  redirect_url: string | null;
   profile_id: string | null;
   profile_name: string | null;
   history: unknown;
@@ -78,7 +85,8 @@ interface CardRow {
   updated_at: Date;
 }
 
-const SELECT = `select c.id, c.label, c.token, c.status, c.profile_id, p.display_name as profile_name,
+const SELECT = `select c.id, c.label, c.token, c.status, c.mode, c.redirect_url, c.profile_id,
+  p.display_name as profile_name,
   c.history, c.created_at, c.updated_at
   from app.cards c left join app.profiles p on p.id = c.profile_id`;
 
@@ -124,6 +132,8 @@ export function toCard(row: CardRow, publicOrigin: string | null): Card {
     // Montado aqui, não no cliente: o endereço vai para um chip que não se regrava (ADR-0026).
     chipUrl: publicOrigin ? buildCardUrl(publicOrigin, row.token) : null,
     status: row.status,
+    mode: row.mode,
+    redirectUrl: row.redirect_url,
     profileId: row.profile_id,
     profileName: row.profile_name,
     createdAt: row.created_at.toISOString(),
@@ -147,6 +157,17 @@ const notFound = () => new NotFoundException({ error: { code: 'not_found' } });
  * Cartões NFC (regra 4). Toda a operação verifica a posse (`id` e `company_id` da sessão) e corre com o contexto
  * RLS da empresa: um cartão de outra empresa dá sempre 404.
  */
+/**
+ * Dois endereços apontam ao mesmo host? Usada para recusar um cartão que redirecione para a própria
+ * plataforma (T-BE-29): sem isto, o cartão aponta para si mesmo e o visitante entra num ciclo.
+ */
+export function sameHost(value: string, origin: string | null | undefined): boolean {
+  if (!origin) return false;
+  const destino = parseHttpsUrl(value);
+  const propria = parseHttpsUrl(origin);
+  return destino !== null && propria !== null && destino.hostname.toLowerCase() === propria.hostname.toLowerCase();
+}
+
 @Controller('cards')
 export class CardsController {
   /** Origem pública configurada (`PUBLIC_APP_URL`): é com ela que se monta o endereço do chip. */
@@ -384,6 +405,82 @@ export class CardsController {
     });
     await this.audit.record({ action: 'card.unit_unlinked', actor: auditActorOf(user), target: assignment.serial });
     return assignment;
+  }
+
+  /**
+   * Põe o cartão a encaminhar para um destino aprovado (T-BE-29, ADR-0037). Quatro verificações, por esta
+   * ordem: a forma do endereço (schema partilhado), **o domínio contra a lista aprovada** lida na mesma
+   * transação, o domínio da própria plataforma — recusado, senão o cartão aponta para si mesmo — e o perfil
+   * do cartão, que tem de existir porque é o destino de reserva quando o endereço morre.
+   *
+   * O `mode` não vem no pedido: pedir o destino é pedir o modo (ver `cardRedirectRequestSchema`).
+   */
+  @HttpCode(200)
+  @Post(':id/redirect')
+  async setRedirect(
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(cardRedirectRequestSchema)) body: CardRedirectRequest,
+    @Req() req: AuthedRequest,
+  ): Promise<Card> {
+    const user = requirePermission(req, 'cards.manage');
+    const companyId = requireCompany(user);
+    const card = await this.database.withContext(dbContextOf(user), async (db) => {
+      const current = await this.lockOr404(db, companyId, id);
+      if (current.profile_id === null) throw new ConflictException({ error: { code: 'card_without_profile' } });
+      const domains = await allowedDomains(db);
+      if (!isAllowedRedirectUrl(body.url, domains)) {
+        throw new ConflictException({ error: { code: 'redirect_domain_not_allowed' } });
+      }
+      if (this.isOwnOrigin(body.url)) throw new ConflictException({ error: { code: 'redirect_loop' } });
+      await db.query(
+        `update app.cards set mode = 'redirect', redirect_url = $3, history = history || $4::jsonb,
+                updated_at = now()
+          where id = $1 and company_id = $2`,
+        [id, companyId, body.url, JSON.stringify([historyEntry('redirect_set', user)])],
+      );
+      return this.findOr404(db, companyId, id);
+    });
+    await this.audit.record({
+      action: 'card.redirect_set',
+      actor: auditActorOf(user),
+      target: card.label,
+      metadata: { url: card.redirectUrl ?? '' },
+    });
+    return card;
+  }
+
+  /**
+   * Devolve o cartão ao perfil. O endereço fica guardado de propósito: quem desliga o encaminhamento para
+   * uma campanha que acabou volta a ligá-lo sem o reescrever. Chamar duas vezes é seguro e não duplica
+   * entradas no histórico.
+   */
+  @HttpCode(200)
+  @Post(':id/redirect/clear')
+  async clearRedirect(@Param('id') id: string, @Req() req: AuthedRequest): Promise<Card> {
+    const user = requirePermission(req, 'cards.manage');
+    const companyId = requireCompany(user);
+    let changed = false;
+    const card = await this.database.withContext(dbContextOf(user), async (db) => {
+      const current = await this.lockOr404(db, companyId, id);
+      if (current.mode === 'redirect') {
+        changed = true;
+        await db.query(
+          `update app.cards set mode = 'profile', history = history || $3::jsonb, updated_at = now()
+            where id = $1 and company_id = $2`,
+          [id, companyId, JSON.stringify([historyEntry('redirect_cleared', user)])],
+        );
+      }
+      return this.findOr404(db, companyId, id);
+    });
+    if (changed) {
+      await this.audit.record({ action: 'card.redirect_cleared', actor: auditActorOf(user), target: card.label });
+    }
+    return card;
+  }
+
+  /** Verdadeiro se o destino é a própria origem pública da plataforma (um cartão a apontar para si mesmo). */
+  private isOwnOrigin(value: string): boolean {
+    return sameHost(value, this.publicOrigin);
   }
 
   private async assignmentOr404(db: Queryable, companyId: string, id: string): Promise<CardAssignment> {

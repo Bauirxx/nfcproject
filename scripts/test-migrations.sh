@@ -69,6 +69,7 @@ for migration in "$MIGRATIONS"/*.sql; do
   run "$migration" >/dev/null 2>&1 || { echo "  FALHA na segunda passagem: $(basename "$migration")"; FAIL=$((FAIL + 1)); }
 done
 echo '  pronto'
+          where table_schema = 'app' and table_name = 'public_cards' and column_name = 'mode'")" '1'
 
 echo
 echo '4. Regra 3: RLS ativa em todas as tabelas do schema `app`'
@@ -747,6 +748,67 @@ delete from app.card_units where lot_id in (select id from app.card_lots where r
 delete from app.card_lots where reference like 'L-T-INV%';
 delete from app.cards where id in ('c_t_inv_a', 'c_t_inv_b');
 delete from app.companies where id in ('co_t_inv_a', 'co_t_inv_b');
+SQL
+
+echo
+echo '16. Modo de redirecionamento do cartão (migração 0014; T-BE-29)'
+# A armadilha da ordem outra vez: a secção 15 reaplicou a 0013, que reescreveu a lista de ações sem as da
+# 0014. Reaplicar por ordem crescente repõe-nas — é esta a razão de as secções seguintes fazerem o mesmo.
+check 'reaplicar só a 0013 tirou card.redirect_set da lista' "$(acao_na_lista card.redirect_set)" 'f'
+run "$MIGRATIONS/0014_modo_de_redirecionamento.sql" >/dev/null
+check 'reaplicar a 0014 repõe card.redirect_set' "$(acao_na_lista card.redirect_set)" 't'
+
+# 16.1 Compatibilidade com os cartões já gravados: nenhum token muda e todos ficam em modo perfil.
+psql "$URL" -v ON_ERROR_STOP=1 -q <<'SQL' >/dev/null
+delete from app.cards where id in ('c_t_red_a');
+delete from app.companies where id = 'co_t_red';
+insert into app.companies (id, name, contact_email) values ('co_t_red', 'Cliente Redir', 'r@exemplo.test');
+insert into app.cards (id, company_id, label, token, status)
+  values ('c_t_red_a', 'co_t_red', 'Cartão em circulação', 'AAAAAAAAAAAAAAAAAAAAAA', 'active');
+SQL
+check 'um cartão criado sem modo fica em modo perfil' \
+  "$(sql "select mode from app.cards where id = 'c_t_red_a'")" 'profile'
+check 'e sem destino nenhum' \
+  "$(sql "select redirect_url is null from app.cards where id = 'c_t_red_a'")" 't'
+
+# 16.2 O estado incoerente não entra: modo de redirecionamento exige destino.
+check 'modo redirect sem destino é recusado pela base de dados' \
+  "$(psql "$URL" -q -c "update app.cards set mode = 'redirect' where id = 'c_t_red_a'" 2>&1 |
+     grep -c 'cards_redirect_coerente' || true)" '1'
+# O contrário é permitido de propósito: guardar o destino poupa reescrevê-lo ao voltar atrás.
+check 'modo perfil com destino guardado é permitido' \
+  "$(sql "update app.cards set redirect_url = 'https://exemplo.co.mz/loja' where id = 'c_t_red_a';
+          select mode from app.cards where id = 'c_t_red_a'")" 'profile'
+check 'e daí já passa a redirect' \
+  "$(sql "update app.cards set mode = 'redirect' where id = 'c_t_red_a';
+          select mode from app.cards where id = 'c_t_red_a'")" 'redirect'
+check 'o token do cartão não foi tocado por nada disto' \
+  "$(sql "select token from app.cards where id = 'c_t_red_a'")" 'AAAAAAAAAAAAAAAAAAAAAA'
+
+# 16.3 A vista pública passa o modo e o destino, e continua a filtrar o que filtrava.
+check 'public_cards expõe o modo e o destino' \
+  "$(sql "select string_agg(column_name, ',' order by column_name) from information_schema.columns
+          where table_schema = 'app' and table_name = 'public_cards'
+            and column_name in ('mode', 'redirect_url')")" \
+  'mode,redirect_url'
+check 'e continua a filtrar por cartão e empresa ativos' \
+  "$(sql "select pg_get_viewdef('app.public_cards', true) like '%c.status = ''active''%co.status = ''active''%'")" \
+  't'
+
+# 16.4 A lista de domínios aprovados é da plataforma: o cliente lê, não escreve.
+check 'redirect_domains existe com RLS' \
+  "$(sql "select relrowsecurity from pg_class where relnamespace = 'app'::regnamespace and relname = 'redirect_domains'")" \
+  't'
+check 'a escrita na lista é só da plataforma' \
+  "$(sql "select count(*)::text from pg_policies where schemaname = 'app' and tablename = 'redirect_domains'
+            and cmd <> 'SELECT' and qual like '%is_platform_admin%'")" '1'
+check 'card.redirect_set está na lista fechada' "$(acao_na_lista card.redirect_set)" 't'
+check 'redirect.domain_added também' "$(acao_na_lista redirect.domain_added)" 't'
+echo
+check 'e card.redirect_set, da 0014, continua lá' "$(acao_na_lista card.redirect_set)" 't'
+echo
+delete from app.redirect_domains where domain = 'exemplo-de-teste.co.mz';
+delete from app.companies where id = 'co_t_red';
 SQL
 
 echo

@@ -28,6 +28,10 @@ export const PERMISSIONS = [
   'access.manage',
   /** Ver as delegações sobre a sua organização: é a transparência que dá sentido à delegação (T-BE-27). */
   'access.view',
+  /** Aprovar e retirar domínios de destino do modo de redirecionamento. Só o operador (T-BE-29). */
+  'redirects.manage',
+  /** Ler a lista de domínios aprovados, para saber o que se pode escrever no destino de um cartão (T-BE-29). */
+  'redirects.view',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -44,6 +48,8 @@ const MATRIX: Record<Role, readonly Permission[]> = {
     'inventory.manage',
     'access.manage',
     'access.view',
+    'redirects.manage',
+    'redirects.view',
   ],
   company_admin: [
     'dashboard.view',
@@ -61,6 +67,7 @@ const MATRIX: Record<Role, readonly Permission[]> = {
     'audit.view',
     'account.manage',
     'access.view',
+    'redirects.view',
   ],
   company_editor: [
     'dashboard.view',
@@ -73,6 +80,7 @@ const MATRIX: Record<Role, readonly Permission[]> = {
     'themes.manage',
     'analytics.view',
     'account.manage',
+    'redirects.view',
   ],
   profile_owner: ['dashboard.view', 'profiles.view', 'profiles.edit', 'contact.send', 'analytics.view', 'account.manage'],
 };
@@ -109,6 +117,10 @@ export const PERMISSION_SERVICE: Record<Permission, Service | null> = {
   // Saber quem acedeu aos seus dados não é um serviço que se compre: é de quem é dono dos dados.
   'access.manage': null,
   'access.view': null,
+  // Aprovar domínios é da plataforma. Ler a lista só interessa a quem gere cartões, por isso segue o
+  // serviço `cards`: um cliente que não contratou cartões não tem destino nenhum para escolher.
+  'redirects.manage': null,
+  'redirects.view': 'cards',
 };
 
 /**

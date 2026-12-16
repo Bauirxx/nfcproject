@@ -27,6 +27,8 @@ describe('CardDetailPage', () => {
           token: MOCK_TOKENS.activeCard,
           chipUrl: `${canonico}/c/${MOCK_TOKENS.activeCard}`,
           status: 'active',
+          mode: 'profile',
+          redirectUrl: null,
           profileId: null,
           profileName: null,
           history: [],
@@ -113,5 +115,74 @@ describe('CardDetailPage', () => {
     // Desligar não devolve o plástico à plataforma: continua atribuído à organização.
     expect(db.cardAssignments[0]?.cardId).toBeNull();
     expect(db.cardAssignments[0]?.releasedAt).toBeNull();
+  });
+});
+
+/**
+ * Destino do cartão (T-BE-29, ADR-0037). O chip não é regravado: o que muda é o que a plataforma responde,
+ * e só para um domínio que o operador aprovou.
+ */
+describe('CardDestinationSection', () => {
+  function aprovarDominio(domain: string): void {
+    getDb().redirectDomains.push({
+      id: `rd_${domain}`,
+      domain,
+      note: null,
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  it('sem domínios aprovados não deixa definir destino nenhum', async () => {
+    renderApp({ route: '/painel/cartoes/c_paula', as: 'u_ana' });
+    expect(await screen.findByText(/Ainda não há nenhum domínio aprovado/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Guardar destino' })).toBeDisabled();
+  });
+
+  it('põe o cartão a encaminhar para um domínio aprovado', async () => {
+    const user = userEvent.setup();
+    aprovarDominio('exemplo.co.mz');
+    renderApp({ route: '/painel/cartoes/c_paula', as: 'u_ana' });
+
+    await screen.findByText(/Domínios aceites: exemplo.co.mz/);
+    await user.type(screen.getByLabelText('Endereço de destino'), 'https://exemplo.co.mz/loja');
+    await user.click(screen.getByRole('button', { name: 'Guardar destino' }));
+
+    expect(await screen.findByText('O cartão passou a encaminhar.')).toBeInTheDocument();
+    const card = getDb().cards.find((entry) => entry.id === 'c_paula')!;
+    expect(card.mode).toBe('redirect');
+    expect(card.redirectUrl).toBe('https://exemplo.co.mz/loja');
+    // O token do chip não é tocado: os cartões em circulação continuam a apontar para a plataforma.
+    expect(card.token).toBe(MOCK_TOKENS.activeCard);
+  });
+
+  it('recusa um destino fora da lista aprovada', async () => {
+    const user = userEvent.setup();
+    aprovarDominio('exemplo.co.mz');
+    renderApp({ route: '/painel/cartoes/c_paula', as: 'u_ana' });
+
+    await screen.findByText(/Domínios aceites/);
+    await user.type(screen.getByLabelText('Endereço de destino'), 'https://outro.test/loja');
+    await user.click(screen.getByRole('button', { name: 'Guardar destino' }));
+
+    expect(await screen.findByText(/não está na lista de domínios permitidos/)).toBeInTheDocument();
+    expect(getDb().cards.find((entry) => entry.id === 'c_paula')!.mode).toBe('profile');
+  });
+
+  it('volta ao perfil, que é sempre o destino de reserva', async () => {
+    const user = userEvent.setup();
+    aprovarDominio('exemplo.co.mz');
+    // Cartão já a encaminhar: o que este teste fixa é o caminho de volta.
+    const card = getDb().cards.find((entry) => entry.id === 'c_paula')!;
+    card.mode = 'redirect';
+    card.redirectUrl = 'https://exemplo.co.mz/loja';
+    renderApp({ route: '/painel/cartoes/c_paula', as: 'u_ana' });
+
+    expect(await screen.findByText('https://exemplo.co.mz/loja')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Voltar ao perfil' }));
+
+    expect(await screen.findByText('O cartão voltou a mostrar o perfil.')).toBeInTheDocument();
+    expect(card.mode).toBe('profile');
+    // O destino fica guardado de propósito: voltar atrás não obriga a reescrevê-lo (migração 0014).
+    expect(card.redirectUrl).toBe('https://exemplo.co.mz/loja');
   });
 });

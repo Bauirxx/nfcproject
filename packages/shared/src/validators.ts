@@ -8,6 +8,8 @@ const EMAIL_PATTERN =
 const CARD_TOKEN_PATTERN = /^[A-Za-z0-9_-]{22}$/;
 const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{1,48}[a-z0-9])$/;
 const HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
+// Domínio em minúsculas, dois ou mais rótulos, cada um sem começar nem acabar em hífen.
+const REDIRECT_DOMAIN_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 const PHONE_INPUT_PATTERN = /^[+\d\s().-]+$/;
 // eslint-disable-next-line no-control-regex
 const URL_FORBIDDEN_PATTERN = /[\s\u0000-\u001F\u007F<>"`\\]/;
@@ -80,6 +82,50 @@ export function isAllowedSocialUrl(platform: SocialPlatform, value: string): boo
   if (!url) return false;
   const host = url.hostname.toLowerCase();
   return SOCIAL_PLATFORMS[platform].domains.some((domain) => host === domain || host.endsWith(`.${domain}`));
+}
+
+/**
+ * Domínio aceitável na lista de destinos de redirecionamento (T-BE-29): só o nome, em minúsculas, com pelo
+ * menos dois rótulos e sem esquema, porta nem caminho. `exemplo.co.mz` serve; `https://exemplo.co.mz/loja`
+ * não — o que se aprova é o domínio, e o endereço concreto é escolhido depois pelo cliente.
+ */
+export function isRedirectDomain(value: string): boolean {
+  if (value.length < 4 || value.length > LIMITS.redirectDomainMax) return false;
+  if (value !== value.toLowerCase().trim()) return false;
+  return REDIRECT_DOMAIN_PATTERN.test(value);
+}
+
+/**
+ * Destino de redirecionamento aceitável (T-BE-29, regra 4): https, sem credenciais, sem porta explícita,
+ * dentro do limite de tamanho e **de um domínio aprovado pela plataforma** — o próprio domínio ou um
+ * subdomínio dele. A lista vem da base de dados: este validador não a inventa, para a mesma regra correr no
+ * formulário e no servidor.
+ */
+export function isAllowedRedirectUrl(value: string, domains: readonly string[]): boolean {
+  const url = redirectUrlOrNull(value);
+  if (!url) return false;
+  const host = url.hostname.toLowerCase();
+  return domains.some((raw) => {
+    const domain = raw.trim().toLowerCase();
+    return domain !== '' && (host === domain || host.endsWith(`.${domain}`));
+  });
+}
+
+/**
+ * A parte do destino que não depende da lista: https, sem credenciais, sem porta e dentro do limite. O
+ * schema Zod usa isto (a lista de domínios vive na base de dados e não cabe num schema partilhado); o
+ * servidor junta-lhe a lista.
+ */
+export function redirectUrlOrNull(value: string): URL | null {
+  if (value.length > LIMITS.redirectUrlMax) return null;
+  const url = parseHttpsUrl(value);
+  // Porta explícita recusada: o destino é mostrado ao visitante, e `https://banco.co.mz:8443` é o género de
+  // endereço que parece o do banco e não é servido por ele.
+  return url && url.port === '' ? url : null;
+}
+
+export function isRedirectUrlShape(value: string): boolean {
+  return redirectUrlOrNull(value) !== null;
 }
 
 /** Token de cartão: 128 bits em base64url, ou seja, 22 caracteres. */

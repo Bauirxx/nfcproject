@@ -8,6 +8,7 @@ import {
   cardPassportSchema,
   cardSchema,
   profilePageSchema,
+  redirectDomainListSchema,
   type CardCreateRequest,
   type CardUpdateRequest,
 } from '@nfc-business/shared/schemas';
@@ -29,6 +30,11 @@ export const cardKeys = {
   history: (id: string) => ['cards', 'history', id] as const,
   passport: (id: string) => ['cards', 'passport', id] as const,
   assignments: ['cards', 'assignments'] as const,
+};
+
+export const redirectKeys = {
+  all: ['redirects'] as const,
+  domains: ['redirects', 'domains'] as const,
 };
 
 export function useCardsQuery(query: CardListParams) {
@@ -114,6 +120,38 @@ export function useUnlinkCardUnit(id: string) {
   return useMutation({
     meta: { inlineError: true },
     mutationFn: () => apiParsed(cardAssignmentSchema, endpoints.cards.unitUnlink(id), { method: 'POST' }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: cardKeys.all }),
+  });
+}
+
+// Modo de redirecionamento (T-BE-29, ADR-0037).
+
+/**
+ * Domínios aprovados para destino. Lida no formulário do cartão para dizer de antemão o que é aceite: sem
+ * isto, a recusa só chegava depois de submeter, e o cliente não ficava a saber o que podia escrever.
+ */
+export function useRedirectDomainsQuery() {
+  return useQuery({
+    queryKey: redirectKeys.domains,
+    queryFn: () => apiParsed(redirectDomainListSchema, endpoints.redirects.domains),
+  });
+}
+
+export function useSetCardRedirect(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { inlineError: true },
+    mutationFn: (url: string) =>
+      apiParsed(cardSchema, endpoints.cards.redirect(id), { method: 'POST', body: { url } }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: cardKeys.all }),
+  });
+}
+
+export function useClearCardRedirect(id: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { inlineError: true },
+    mutationFn: () => apiParsed(cardSchema, endpoints.cards.redirectClear(id), { method: 'POST' }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: cardKeys.all }),
   });
 }

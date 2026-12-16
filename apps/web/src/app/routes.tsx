@@ -20,6 +20,7 @@ import { MembersPage } from '@/features/members/members-page';
 import { SendContactPage } from '@/features/contact-sending/send-contact-page';
 import { ProfileEditorPage } from '@/features/profiles/profile-editor-page';
 import { ProfilesPage } from '@/features/profiles/profiles-page';
+import { RedirectDomainsPage } from '@/features/redirects/redirect-domains-page';
 import { AppShell } from './app-shell';
 import { ForbiddenPage, NotFoundPage, ServerErrorPage, SessionExpiredPage } from './error-pages';
 import { RequireAuth, RequireGuest, RequirePermission } from './guards';
@@ -76,6 +77,10 @@ export const routes: RouteObject[] = [
               {
                 element: <RequirePermission permission="inventory.manage" />,
                 children: [{ path: 'inventario', element: <InventoryPage /> }],
+              },
+              {
+                element: <RequirePermission permission="redirects.manage" />,
+                children: [{ path: 'redirecionamentos', element: <RedirectDomainsPage /> }],
               },
               {
                 // Ler delegações é também da própria organização (T-BE-27): daí `access.view` e não `access.manage`.

@@ -1,13 +1,15 @@
 // Token do cartão e endereço do chip (CLAUDE.md, regra 4; ADR-0026).
 import { isCardToken } from '@nfc-business/shared/validators';
 import { describe, expect, it } from 'vitest';
-import { newCardToken, toCard } from './cards.controller';
+import { newCardToken, sameHost, toCard } from './cards.controller';
 
 const row = {
   id: 'c_1',
   label: 'Paula · principal',
   token: 'AAAAAAAAAAAAAAAAAAAAAA',
   status: 'active' as const,
+  mode: 'profile' as const,
+  redirect_url: null,
   profile_id: null,
   profile_name: null,
   history: [],
@@ -42,7 +44,41 @@ describe('toCard', () => {
   it('não devolve campos internos do registo', () => {
     const card = toCard(row, 'https://cartoes.exemplo.test');
     expect(Object.keys(card).sort()).toEqual(
-      ['chipUrl', 'createdAt', 'id', 'label', 'profileId', 'profileName', 'status', 'token', 'updatedAt'].sort(),
+      ['chipUrl', 'createdAt', 'id', 'label', 'mode', 'profileId', 'profileName', 'redirectUrl', 'status', 'token', 'updatedAt'].sort(),
     );
+  });
+});
+
+describe('modo do cartão (T-BE-29)', () => {
+  it('um cartão nasce em modo perfil, sem destino', () => {
+    expect(toCard(row, null)).toMatchObject({ mode: 'profile', redirectUrl: null });
+  });
+
+  it('em modo redirecionamento, o destino vai no contrato', () => {
+    expect(toCard({ ...row, mode: 'redirect', redirect_url: 'https://exemplo.co.mz/loja' }, null)).toMatchObject({
+      mode: 'redirect',
+      redirectUrl: 'https://exemplo.co.mz/loja',
+    });
+  });
+});
+
+describe('sameHost', () => {
+  it('reconhece o endereço da própria plataforma, qualquer que seja o caminho', () => {
+    expect(sameHost('https://cartoes.exemplo.test/loja', 'https://cartoes.exemplo.test')).toBe(true);
+    expect(sameHost('https://CARTOES.exemplo.test', 'https://cartoes.exemplo.test')).toBe(true);
+  });
+
+  it('um domínio diferente não é a própria plataforma', () => {
+    expect(sameHost('https://exemplo.co.mz', 'https://cartoes.exemplo.test')).toBe(false);
+  });
+
+  it('um subdomínio da plataforma não conta como a própria origem', () => {
+    // O ciclo que interessa evitar é o do mesmo host; um subdomínio é outro sítio e tem de estar na lista.
+    expect(sameHost('https://outro.cartoes.exemplo.test', 'https://cartoes.exemplo.test')).toBe(false);
+  });
+
+  it('sem origem configurada não acusa nada, e um endereço inválido também não', () => {
+    expect(sameHost('https://cartoes.exemplo.test', null)).toBe(false);
+    expect(sameHost('javascript:alert(1)', 'https://cartoes.exemplo.test')).toBe(false);
   });
 });

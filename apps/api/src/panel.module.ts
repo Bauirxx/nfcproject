@@ -13,6 +13,7 @@ import { PublicCardService } from './public/public-card.service';
 import { MembersController } from './members/members.controller';
 import { MembersService } from './members/members.service';
 import { ProfilesController } from './profiles/profiles.controller';
+import { RedirectDomainsController } from './redirects/redirect-domains.controller';
 import { ImageProcessorService } from './uploads/image-processor.service';
 import { UploadsController } from './uploads/uploads.controller';
 import { UploadsService } from './uploads/uploads.service';
@@ -31,6 +32,7 @@ import { UploadsService } from './uploads/uploads.service';
     InventoryController,
     MembersController,
     ProfilesController,
+    RedirectDomainsController,
     UnsubscribeController,
     UploadsController,
   ],

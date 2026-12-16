@@ -55,6 +55,13 @@ describe('matriz de permissões', () => {
     expect(can(todos('profile_owner'), 'profiles.create')).toBe(false);
     expect(can(todos('profile_owner'), 'themes.manage')).toBe(false);
   });
+  it('a lista de domínios de destino é da plataforma; quem gere cartões só a lê (T-BE-29)', () => {
+    expect(can(todos('platform_admin'), 'redirects.manage')).toBe(true);
+    expect(can(todos('company_admin'), 'redirects.manage')).toBe(false);
+    expect(can(todos('company_admin'), 'redirects.view')).toBe(true);
+    expect(can(todos('company_editor'), 'redirects.view')).toBe(true);
+    expect(can(todos('profile_owner'), 'redirects.view')).toBe(false);
+  });
 
   it('reposição do MFA: o platform_admin só a dos administradores, o company_admin só na sua empresa (ADR-0023)', () => {
     // Âmbitos diferentes, por isso permissões diferentes.

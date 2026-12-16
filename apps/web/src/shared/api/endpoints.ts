@@ -41,6 +41,14 @@ export const endpoints = {
     passport: (cardId: string) => `/api/cards/${id(cardId)}/passport`,
     unit: (cardId: string) => `/api/cards/${id(cardId)}/unit`,
     unitUnlink: (cardId: string) => `/api/cards/${id(cardId)}/unit/unlink`,
+    /** Modo de redirecionamento (T-BE-29): pôr o destino e voltar ao perfil. */
+    redirect: (cardId: string) => `/api/cards/${id(cardId)}/redirect`,
+    redirectClear: (cardId: string) => `/api/cards/${id(cardId)}/redirect/clear`,
+  },
+  /** Domínios de destino aprovados para o modo de redirecionamento (T-BE-29). */
+  redirects: {
+    domains: '/api/redirect-domains',
+    domain: (domainId: string) => `/api/redirect-domains/${id(domainId)}`,
   },
   /** Inventário de cartões físicos (T-BE-26). Lotes e unidades são da plataforma. */
   inventory: {

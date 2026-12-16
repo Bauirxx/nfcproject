@@ -57,6 +57,9 @@ type LoadState =
 
 export function PublicCardPage({ kind, id }: { kind: PublicKind; id: string }) {
   const [state, setState] = useState<LoadState>({ status: 'loading' });
+  // O visitante pode recusar o encaminhamento e ficar no cartão. É o que salva a situação quando o destino
+  // morreu: em vez de um erro do navegador num domínio que não é nosso, fica com o contacto à frente.
+  const [stayHere, setStayHere] = useState(false);
   const viewed = useRef(false);
 
   useEffect(() => {
@@ -90,7 +93,62 @@ export function PublicCardPage({ kind, id }: { kind: PublicKind; id: string }) {
   if (state.status === 'unavailable') {
     return <Unavailable />;
   }
+  if (state.card.mode === 'redirect' && state.card.redirectUrl !== null && !stayHere) {
+    return <Redirecting name={state.card.displayName} url={state.card.redirectUrl} onStay={() => setStayHere(true)} />;
+  }
   return <CardView kind={kind} id={id} card={state.card} />;
+}
+
+/** Quanto tempo o destino fica à vista antes de se lá ir. Chega para se ler para onde se vai. */
+const REDIRECT_DELAY_MS = 1600;
+
+/** O domínio de um endereço, para o mostrar ao visitante. Um `URL` que falhe não impede o botão manual. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Ecrã intermédio do modo de redirecionamento (T-BE-29, ADR-0037). **A plataforma não responde com um 302**:
+ * mostra quem é o cartão e para onde vai, e só depois encaminha. É isso que impede que um cartão da
+ * plataforma seja um encaminhador cego para onde quer que o domínio aprovado aponte nesse dia — e é o que
+ * deixa o visitante voltar ao contacto se o destino tiver morrido.
+ */
+function Redirecting({ name, url, onStay }: { name: string; url: string; onStay: () => void }) {
+  // O endereço já foi validado no servidor e outra vez em `parsePublicCard`; aqui só se extrai o domínio para
+  // o mostrar. É um cálculo puro a partir de `url`, por isso é feito na renderização e não num efeito.
+  const host = hostOf(url);
+
+  useEffect(() => {
+    document.title = publicTexts.redirect.title;
+    const timer = window.setTimeout(() => {
+      window.location.replace(url);
+    }, REDIRECT_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [url]);
+
+  return (
+    <main className="flex min-h-dvh flex-col items-center justify-center gap-4 bg-background px-4 text-center">
+      <h1 className="text-xl font-semibold">{publicTexts.redirect.heading(name)}</h1>
+      <p className="text-sm text-muted-foreground">
+        {publicTexts.redirect.destination}: <span className="font-medium text-foreground">{host || url}</span>
+      </p>
+      <a
+        href={url}
+        rel="noopener noreferrer"
+        className="inline-flex h-11 items-center justify-center rounded-md bg-primary px-6 text-sm font-medium text-primary-foreground"
+      >
+        {publicTexts.redirect.go}
+      </a>
+      <p className="text-xs text-muted-foreground">{publicTexts.redirect.hint}</p>
+      <button type="button" onClick={onStay} className="text-sm underline underline-offset-4">
+        {publicTexts.redirect.stay(name)}
+      </button>
+    </main>
+  );
 }
 
 function Centered({ children }: { children: string }) {

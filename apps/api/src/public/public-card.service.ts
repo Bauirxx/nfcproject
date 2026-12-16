@@ -1,10 +1,23 @@
 // Página pública (CLAUDE.md, regra 4): lê só a vista `app.public_cards` (cartões ativos, campos públicos).
 // Qualquer token ou endereço desconhecido, mal formado, inativo, perdido ou bloqueado dá o mesmo `null` (404 neutro).
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { CONTACT_TYPES, DEFAULT_THEME, SOCIAL_PLATFORM_KEYS, type PublicEventType } from '@nfc-business/shared/constants';
+import {
+  CARD_MODES,
+  CONTACT_TYPES,
+  DEFAULT_THEME,
+  SOCIAL_PLATFORM_KEYS,
+  type CardMode,
+  type PublicEventType,
+} from '@nfc-business/shared/constants';
 import { toSafeImageUrl } from '@nfc-business/shared/links';
 import { publicCardSchema, type PublicCard } from '@nfc-business/shared/schemas';
-import { isAllowedSocialUrl, isCardToken, isSlug } from '@nfc-business/shared/validators';
+import {
+  isAllowedSocialUrl,
+  isCardToken,
+  isRedirectDomain,
+  isRedirectUrlShape,
+  isSlug,
+} from '@nfc-business/shared/validators';
 import { buildVCard } from '@nfc-business/shared/vcard';
 import { DatabaseService } from '../database/database.service';
 
@@ -13,6 +26,8 @@ export interface PublicCardRow {
   card_id: string;
   token: string;
   company_id: string;
+  mode: CardMode;
+  redirect_url: string | null;
   profile_id: string;
   slug: string;
   display_name: string;
@@ -67,7 +82,17 @@ export function toPublicCard(row: PublicCardRow): PublicCard | null {
   const storedTheme = typeof row.theme === 'object' && row.theme !== null ? (row.theme as Record<string, unknown>) : {};
   const theme = { ...DEFAULT_THEME, ...storedTheme };
 
+  // Defesa em profundidade também aqui: um modo desconhecido lê-se como `profile`, e um destino que já não
+  // tenha forma de destino (a lista de domínios pode ter mudado desde que foi gravado) não sai da API.
+  const mode: CardMode = CARD_MODES.includes(row.mode) ? row.mode : 'profile';
+  const redirectUrl =
+    mode === 'redirect' && typeof row.redirect_url === 'string' && isRedirectUrlShape(row.redirect_url)
+      ? row.redirect_url
+      : null;
+
   const parsed = publicCardSchema.safeParse({
+    mode: redirectUrl === null ? 'profile' : mode,
+    redirectUrl,
     profileId: row.profile_id,
     displayName: row.display_name,
     title: row.title,
@@ -114,6 +139,26 @@ export class PublicCardService {
       return null;
     }
     return { cardId: row.card_id, token: row.token, companyId: row.company_id, profileId: row.profile_id, slug: row.slug, card };
+  }
+
+  /**
+   * Resolve um domínio próprio verificado no endereço do perfil que ele serve (T-BE-31, ADR-0039).
+   *
+   * Lê **só** a vista `app.public_hosts`, pelo mesmo critério da `public_cards`: o que é visível sem sessão
+   * está definido numa vista e não numa consulta da aplicação. Devolve `null` para tudo o resto — domínio
+   * desconhecido, por verificar, de organização inativa ou mal formado.
+   */
+  async slugForHost(hostname: string): Promise<string | null> {
+    const host = hostname.trim().toLowerCase();
+    if (!isRedirectDomain(host)) return null;
+    const row = await this.database.withoutContext(async (db) => {
+      const result = await db.query<{ slug: string }>(
+        'select slug from app.public_hosts where hostname = $1 limit 1',
+        [host],
+      );
+      return result.rows[0];
+    });
+    return row ? row.slug : null;
   }
 
   /** vCard 4.0 gerado no servidor, com escape de todos os campos (regra 4). */

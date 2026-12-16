@@ -12,6 +12,8 @@ export const cardHistoryLabels: Record<CardHistoryAction, string> = {
   updated: 'Cartão atualizado',
   profile_linked: 'Perfil associado',
   profile_unlinked: 'Perfil desassociado',
+  redirect_set: 'Passou a encaminhar',
+  redirect_cleared: 'Voltou a mostrar o perfil',
   activated: 'Ativado',
   deactivated: 'Desativado',
   lost: 'Marcado como perdido',

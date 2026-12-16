@@ -42,11 +42,18 @@ function bySlug(db: MockDb, slug: string): PublicTarget | null {
   return card && profile ? { card, profile } : null;
 }
 
-/** A vista `public_profiles`: só os campos marcados como públicos; o nome é sempre público (P-05). */
-export function toPublicCard(profile: DbProfile): PublicCard {
+/**
+ * A vista `public_profiles`: só os campos marcados como públicos; o nome é sempre público (P-05). O modo
+ * vem do cartão, não do perfil (T-BE-29): o mesmo perfil pode estar num cartão que encaminha e noutro que
+ * mostra a página.
+ */
+export function toPublicCard(db: MockDb, profile: DbProfile, card?: DbCard): PublicCard {
   const show = profile.visibility;
+  const redirecting = card?.mode === 'redirect' && card.redirectUrl !== null;
   return {
     profileId: profile.id,
+    mode: redirecting ? 'redirect' : 'profile',
+    redirectUrl: redirecting ? card.redirectUrl : null,
     displayName: profile.displayName,
     title: show.title ? profile.title : null,
     company: show.company ? profile.company : null,
@@ -58,14 +65,17 @@ export function toPublicCard(profile: DbProfile): PublicCard {
   };
 }
 
-function cardResponse(target: PublicTarget | null): Response {
+function cardResponse(db: MockDb, target: PublicTarget | null): Response {
   if (!target) fail(404, 'not_found');
-  return HttpResponse.json(toPublicCard(target.profile), { status: 200, headers: { 'Cache-Control': CACHE_CONTROL } });
+  return HttpResponse.json(toPublicCard(db, target.profile, target.card), {
+    status: 200,
+    headers: { 'Cache-Control': CACHE_CONTROL },
+  });
 }
 
-function vcfResponse(target: PublicTarget | null, origin: string): Response {
+function vcfResponse(db: MockDb, target: PublicTarget | null, origin: string): Response {
   if (!target) fail(404, 'not_found');
-  const publicCard = toPublicCard(target.profile);
+  const publicCard = toPublicCard(db, target.profile);
   const body = buildVCard({
     displayName: publicCard.displayName,
     title: publicCard.title,
@@ -86,13 +96,13 @@ function vcfResponse(target: PublicTarget | null, origin: string): Response {
 }
 
 export const publicHandlers: HttpHandler[] = [
-  route('get', '/api/public/cards/:token', ({ db, param }) => cardResponse(byToken(db, param('token')))),
+  route('get', '/api/public/cards/:token', ({ db, param }) => cardResponse(db, byToken(db, param('token')))),
   route('get', '/api/public/cards/:token/contact.vcf', ({ db, param, url }) =>
-    vcfResponse(byToken(db, param('token')), url.origin),
+    vcfResponse(db, byToken(db, param('token')), url.origin),
   ),
-  route('get', '/api/public/profiles/:slug', ({ db, param }) => cardResponse(bySlug(db, param('slug')))),
+  route('get', '/api/public/profiles/:slug', ({ db, param }) => cardResponse(db, bySlug(db, param('slug')))),
   route('get', '/api/public/profiles/:slug/contact.vcf', ({ db, param, url }) =>
-    vcfResponse(bySlug(db, param('slug')), url.origin),
+    vcfResponse(db, bySlug(db, param('slug')), url.origin),
   ),
 
   // Lista fechada de eventos. Responde sempre 204, exista ou não o cartão, para não revelar nada.
