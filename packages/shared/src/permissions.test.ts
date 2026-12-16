@@ -56,6 +56,22 @@ describe('matriz de permissões', () => {
     expect(can(todos('profile_owner'), 'themes.manage')).toBe(false);
   });
 
+  it('faturação: emitir é do operador, ler é também do cliente (T-BE-32, ADR-0040)', () => {
+    expect(can(todos('platform_admin'), 'billing.manage')).toBe(true);
+    expect(can(todos('platform_admin'), 'billing.view')).toBe(true);
+    expect(can(todos('company_admin'), 'billing.view')).toBe(true);
+    expect(can(todos('company_admin'), 'billing.manage')).toBe(false);
+    for (const role of ['company_editor', 'profile_owner'] as const) {
+      expect(can(todos(role), 'billing.view')).toBe(false);
+    }
+  });
+
+  it('ver as faturas não depende de serviço contratado: é a contrapartida dos outros', () => {
+    expect(PERMISSION_SERVICE['billing.view']).toBeNull();
+    expect(PERMISSION_SERVICE['billing.manage']).toBeNull();
+    expect(can({ role: 'company_admin', services: [] }, 'billing.view')).toBe(true);
+  });
+
   it('captação de contactos: depende do serviço `leads` e chega ao dono do perfil (T-BE-30)', () => {
     expect(can(todos('company_admin'), 'leads.view')).toBe(true);
     expect(can(todos('profile_owner'), 'leads.view')).toBe(true);

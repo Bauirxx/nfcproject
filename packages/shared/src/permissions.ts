@@ -38,6 +38,10 @@ export const PERMISSIONS = [
   'leads.manage',
   /** Registar, verificar e remover domínios próprios da organização (T-BE-31). */
   'domains.manage',
+  /** Ver as faturas e os pagamentos da sua organização (T-BE-32). */
+  'billing.view',
+  /** Emitir faturas, cancelá-las e registar pagamentos. Só o operador (T-BE-32). */
+  'billing.manage',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -57,6 +61,8 @@ const MATRIX: Record<Role, readonly Permission[]> = {
     'redirects.manage',
     'redirects.view',
     'domains.manage',
+    'billing.view',
+    'billing.manage',
   ],
   company_admin: [
     'dashboard.view',
@@ -78,6 +84,7 @@ const MATRIX: Record<Role, readonly Permission[]> = {
     'leads.view',
     'leads.manage',
     'domains.manage',
+    'billing.view',
   ],
   company_editor: [
     'dashboard.view',
@@ -148,6 +155,9 @@ export const PERMISSION_SERVICE: Record<Permission, Service | null> = {
   'leads.manage': 'leads',
   // O domínio próprio é um serviço à parte: quem não o contratou não o regista.
   'domains.manage': 'custom_domain',
+  // Pagar não é um serviço que se contrate: é a contrapartida de todos os outros.
+  'billing.view': null,
+  'billing.manage': null,
 };
 
 /**

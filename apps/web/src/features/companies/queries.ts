@@ -15,10 +15,12 @@ export const companyKeys = {
   detail: (id: string) => ['companies', 'detail', id] as const,
 };
 
-export function useCompaniesQuery() {
+export function useCompaniesQuery(options: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: companyKeys.list,
     queryFn: () => apiParsed(companyListSchema, endpoints.companies.list),
+    // A lista é do operador da plataforma: quem não a pode ver não a deve pedir (T-BE-32).
+    enabled: options.enabled ?? true,
   });
 }
 

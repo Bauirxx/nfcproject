@@ -3,6 +3,7 @@ import { AccessGrantsController } from './access/access-grants.controller';
 import { AnalyticsController } from './analytics/analytics.controller';
 import { AnalyticsService } from './analytics/analytics.service';
 import { AuditController } from './audit/audit.controller';
+import { InvoicesController } from './billing/invoices.controller';
 import { CardsController } from './cards/cards.controller';
 import { CompaniesController } from './companies/companies.controller';
 import { ContactSendingService } from './contact-sending/contact-sending.service';
@@ -21,7 +22,7 @@ import { ImageProcessorService } from './uploads/image-processor.service';
 import { UploadsController } from './uploads/uploads.controller';
 import { UploadsService } from './uploads/uploads.service';
 
-/** Endpoints autenticados do painel (módulos access, analytics, audit, cards, companies, contact-sending, diagnostics, inventory, members, profiles e uploads). */
+/** Endpoints autenticados do painel (módulos access, analytics, audit, billing, cards, companies, contact-sending, diagnostics, domains, inventory, leads, members, profiles, redirects e uploads). */
 @Module({
   controllers: [
     AccessGrantsController,
@@ -30,6 +31,7 @@ import { UploadsService } from './uploads/uploads.service';
     CardAssignmentsController,
     CardsController,
     CompaniesController,
+    InvoicesController,
     ContactSharesController,
     CustomDomainsController,
     DiagnosticsController,

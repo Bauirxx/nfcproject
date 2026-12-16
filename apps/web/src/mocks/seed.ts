@@ -404,6 +404,9 @@ export function createSeed(now: number): MockDb {
     // Os contactos recebidos nascem da página pública, não da semente.
     leads: [],
     customDomains: [],
+    // Emitir uma fatura é um ato do operador: a semente não inventa dívidas a ninguém (T-BE-32).
+    invoices: [],
+    payments: [],
     profiles,
     shares,
     audit,

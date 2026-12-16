@@ -18,6 +18,7 @@ export const navTexts = {
     profiles: 'Perfis',
     contact: 'Enviar contacto',
     leads: 'Contactos recebidos',
+    billing: 'Faturação',
     themes: 'Temas',
     analytics: 'Estatísticas',
     audit: 'Auditoria',

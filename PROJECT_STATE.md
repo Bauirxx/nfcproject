@@ -24,7 +24,7 @@ Atualizado em 2026-12-09. **Para retomar noutro PC, comece pela secção «Regis
   - o backend liga-se como `app_backend`, sem BYPASSRLS, com RLS por transação (`app.company_id`);
   - a service_role só é usada no `SupabaseAdminService` (convites, membros, Storage; ADR-0017).
 - **Três modos locais** (`docs/desenvolvimento-local.md`): API simulada (`pnpm dev`, MSW), backend leve (`scripts/dev-local.sh`, só a página pública) e **stack completo em Docker** (`scripts/docker-local.sh`, com Supabase Auth a sério — é o único onde o login funciona contra o backend real; ADR-0029 e ADR-0030, `docs/docker.md`). Nesse modo **funciona tudo**, sem nenhuma chave externa, e **sem dados de demonstração**: a base de dados arranca vazia e a primeira conta de administrador é criada por quem levanta o stack (ADR-0031).
-- Decisões em `docs/adr/0001` a `0031`; grafo em `docs/codebase-graph.md`; requisitos em `docs/requirements.md`.
+- Decisões em `docs/adr/0001` a `0040`; grafo em `docs/codebase-graph.md`; requisitos em `docs/requirements.md`.
 - Operação:
   - CI de segurança: `docs/ci.md`;
   - cópias de segurança: `docs/backup.md`;
@@ -33,7 +33,7 @@ Atualizado em 2026-12-09. **Para retomar noutro PC, comece pela secção «Regis
 
 ## Módulos
 
-auth, companies, members, cards, profiles, sharing (página pública e VCF), contact-sending, analytics, themes (dentro dos perfis, P-02), audit e uploads. Todos têm ecrãs e endpoints reais. Mais `diagnostics` (ADR-0032), que é de operação e não de domínio: só tem endpoint, sem ecrã. Desde a T-BE-24 (ADR-0033), `companies` descreve dois tipos de cliente — empresas e particulares — na mesma tabela e com as mesmas políticas; desde a T-BE-25 (ADR-0034), guarda também que serviços cada organização contratou, e a permissão efetiva de qualquer módulo é papel ∩ serviços. Dois módulos novos, ambos do operador da plataforma: `inventory` (T-BE-26, ADR-0035 — lotes, unidades físicas e a atribuição que liga uma unidade a uma organização e a um cartão dela) e `access` (T-BE-27, ADR-0036 — delegações com âmbito, motivo, prazo e auditoria, que são agora a única forma de o operador aceder aos dados privados de um cliente).
+auth, companies, members, cards, profiles, sharing (página pública e VCF), contact-sending, analytics, themes (dentro dos perfis, P-02), audit e uploads. Todos têm ecrãs e endpoints reais. Mais `diagnostics` (ADR-0032), que é de operação e não de domínio: só tem endpoint, sem ecrã. Desde a T-BE-24 (ADR-0033), `companies` descreve dois tipos de cliente — empresas e particulares — na mesma tabela e com as mesmas políticas; desde a T-BE-25 (ADR-0034), guarda também que serviços cada organização contratou, e a permissão efetiva de qualquer módulo é papel ∩ serviços. Dois módulos novos, ambos do operador da plataforma: `inventory` (T-BE-26, ADR-0035 — lotes, unidades físicas e a atribuição que liga uma unidade a uma organização e a um cartão dela) e `access` (T-BE-27, ADR-0036 — delegações com âmbito, motivo, prazo e auditoria, que são agora a única forma de o operador aceder aos dados privados de um cliente). Mais quatro, da evolução: `redirects` (T-BE-29, ADR-0037 — a lista de domínios de destino aprovados, que é da plataforma; o modo do cartão vive em `cards`), `leads` (T-BE-30, ADR-0038 — contactos deixados por visitantes no formulário da página pública), `domains` (T-BE-31, ADR-0039 — domínios próprios dos clientes, com posse provada por DNS) e `billing` (T-BE-32, ADR-0040 — o que foi faturado e o que foi pago, com confirmação manual).
 
 ## Funcionalidades concluídas
 
@@ -76,6 +76,10 @@ O que mais existe e está verificado:
 
 | Tarefa | Estado | O que falta |
 | --- | --- | --- |
+| T-BE-29 Modo de redirecionamento do cartão (ADR-0037) | Em testes | Migração `0014_modo_de_redirecionamento.sql`: `mode` e `redirect_url` em `app.cards`, a lista `app.redirect_domains` (domínios de destino aprovados pela plataforma) e as duas ações novas na auditoria. **O chip não é regravado**: o endereço continua a ser o da plataforma, e o que muda é o que a plataforma responde — os cartões em circulação não são tocados e nenhum token muda (verificado). O destino é **sempre** validado contra a lista aprovada na mesma transação da escrita, e a própria origem da plataforma é recusada (`redirect_loop`): sem isso, a plataforma seria um encaminhador aberto para onde quer que um domínio aponte nesse dia. **A plataforma não responde com um 302**: mostra quem é o cartão e para onde vai, e deixa o visitante ficar no cartão — é o que salva a situação quando o destino morre, e por isso o perfil é sempre o destino de reserva (a base de dados recusa `mode = 'redirect'` sem destino, e a vista pública faz o mesmo em sentido inverso). Retirar um domínio da lista não desliga os destinos já definidos, de propósito. Testes: 16 na secção 16 nova do `test-migrations.sh`, 10 unitários do `sameHost` e do modo no contrato, 4 da página pública e 4 do painel; mais a secção 13 nova do verificador funcional. **Falta**: aplicar a 0014 em produção antes do deploy — os dois são do dono |
+| T-BE-30 Captação de contactos na página pública (ADR-0038) | Em testes | Migração `0015_captacao_de_contactos.sql`: `lead_form` em `app.profiles`, a tabela `app.leads`, o serviço `leads` (**não** contratado por omissão) e `lead_submitted` na lista fechada dos eventos. **É a única escrita que um visitante sem sessão faz numa tabela de cliente**, e por isso o caminho é mais apertado do que o de qualquer outro formulário: o alvo é o cartão (a organização é resolvida no servidor, o visitante nunca a escolhe), a mensagem não aceita links nem HTML, há campo-armadilha, limite por IP e por hora, limite por cartão e por dia contado na base de dados, e a resposta é **sempre 204** — um formulário público que distingue casos é um enumerador de cartões. A captação só aparece com o serviço contratado **e** o interruptor do perfil ligado: as duas condições são cruzadas na própria vista `app.public_profiles`, não no código. São dados privados no sentido do ADR-0036 (o operador da plataforma não lhes acede) e, dentro da organização, o `profile_owner` só vê os que lhe deixaram a ele. Apagam-se sozinhos ao fim de 365 dias. Testes: 13 na secção 17 nova do `test-migrations.sh`, 11 do contrato público, 5 do controlador, 5 do formulário público e 6 da página do painel; mais a secção 14 nova do verificador funcional. **Falta**: aplicar a 0015 em produção antes do deploy — os dois são do dono |
+| T-BE-31 Domínio próprio por cliente (ADR-0039) | Em testes | Migração `0016_dominios_proprios.sql`: `app.custom_domains` e a vista `app.public_hosts`, mais o serviço `custom_domain` (não contratado por omissão). **O domínio é uma porta adicional, não um endereço novo**: serve a mesma página pública do mesmo perfil e o endereço gravado no chip não muda — era essa a única forma de atender o pedido sem contrariar o ADR-0026 e sem inutilizar os cartões já vendidos. A posse prova-se com um registo TXT em `_nfc-business.<domínio>`; o domínio da própria plataforma e os seus subdomínios são recusados (senão a raiz do painel passava a servir o perfil de quem o registasse), e a verificação está limitada a 10 por hora e por organização porque cada chamada é uma consulta de DNS. A rota pública lê **apenas** a vista, que só mostra domínios verificados de organizações ativas e devolve o endereço do perfil e nada mais. «Mini-site» é a página pública e nada mais: não há construtor de páginas nem HTML de terceiros. Testes: 10 na secção 18 nova do `test-migrations.sh`, 8 do contrato, 12 do controlador e do serviço de DNS (com o `node:dns` substituído) e 7 da página do painel; mais a secção 15 nova do verificador funcional. **Falta**: aplicar a 0016 em produção antes do deploy, e **acrescentar cada domínio ao projeto do alojamento** (Vercel ou Cloudflare Pages) — os três são do dono |
+| T-BE-32 Faturação e pagamentos (ADR-0040) | Em testes | Migração `0017_faturacao_e_pagamentos.sql`: `app.invoices` e `app.payments`. **Não há integração com o M-Pesa nem com o e-Mola, e isso é a decisão e não uma omissão**: nenhum dos dois tem interface pública documentada que se possa assumir sem contrato, e escrever um adaptador a partir de documentação não oficial seria inventar uma dependência. O que existe é o registo do que foi faturado e do que foi pago, com o método e a **referência da transação** — quando houver contrato, um adaptador cria exatamente o mesmo registo. O dinheiro é inteiro em centavos do formulário à base de dados (a divisão por 100 existe em dois sítios: ao mostrar e ao ler o formulário), a moeda é fixa em `MZN`, e o estado `paid` **vem da soma dos pagamentos**, não de um botão — pagamentos parciais funcionam sem campo novo. Emitir, cancelar e registar pagamentos é do operador; **ler é também do cliente**, porque quem não vê o que lhe é faturado não pode contestar nada. **Uma fatura por pagar não corta serviço nenhum** (verificado): quem lê um cartão NFC não tem contrato com a plataforma, e o chip está gravado. Testes: 10 na secção 19 nova do `test-migrations.sh`, 12 dos conversores da API, 12 do contrato e 8 da página do painel; mais a secção 16 nova do verificador funcional. **Falta**: aplicar a 0017 em produção antes do deploy — os dois são do dono |
 | T-BE-28 «Empresas» passa a «Clientes» na interface | Em testes | A tarefa editorial que ficou pendente desde a T-BE-24: o modelo já falava de clientes — empresas ou particulares — e a interface ainda dizia «Empresas». Mudam os textos (`shared/i18n/panel/{companies,nav,dashboard}.ts`) e a rota passa a `/painel/clientes`; **`/painel/empresas` continua a responder**, reencaminhado em `app/legacy-redirects.tsx` com o id incluído, para não partir favoritos nem hiperligações antigas. O que **não** muda: a tabela `app.companies`, a API `/api/companies`, a permissão `companies.manage` e os restantes nomes técnicos — nenhuma migração e nenhum endpoint. O rótulo do nome deixou de ter duas versões (empresa/particular): é sempre «Nome do cliente». Testes: 793 unitários, dois deles novos (os dois endereços antigos a reencaminharem). **Falta**: nada no código; entra no mesmo deploy das tarefas anteriores |
 | T-BE-26 Inventário de cartões físicos (ADR-0035) | Em testes | Migração `0012_inventario_de_cartoes.sql`: `app.card_lots` e `app.card_units` (da plataforma) e `app.card_assignments` (a ponte, e a única que o cliente vê). **A atribuição única é garantida por dois índices únicos parciais**, não por verificações no código: uma unidade com no máximo uma atribuição aberta, um cartão com no máximo uma unidade. **Duas fases, porque são dois atos**: a plataforma atribui a unidade à organização (a venda) e é o cliente que a liga a um cartão seu — é o que cumpre a exigência de a administração global não ter acesso indiscriminado aos dados dos clientes (o operador nunca lista os cartões lógicos de ninguém, e isso está verificado). O número de série e a referência do lote ficam desnormalizados na atribuição, para o passaporte do cliente não precisar de um segundo caminho de autorização às tabelas da plataforma. **Não destrutiva**: não toca em `app.cards`, nos perfis, na vista pública nem em nenhum token; um cartão sem plástico responde com `unit: null` em vez de falhar. Frontend: secção «Inventário» (só `platform_admin`) e «Cartão físico» na página do cartão. Testes: 791 unitários, 130 no `test-migrations.sh` (22 na secção 14 nova), 171 funcionais no `docker-verificar.sh` (25 na secção 11 nova) e 24 pela base de dados. **Falta**: aplicar a 0012 em produção antes do deploy — os dois são do dono |
 | T-BE-27 Acesso delegado aos dados privados (ADR-0036) | Em testes | Migração `0013_acesso_delegado.sql`: `app.access_grants`, a função `app.tem_delegacao` (`stable`, **não** `security definer`, `search_path` fixo) e as políticas `profiles_rw` e `contact_shares_rw` trocadas — deixam de bastar ao operador e passam a exigir `company_id` da sessão **ou** delegação ativa. A linha fica entre **dados privados** (perfis e envios de contacto) e **dados de operação** (cartões, estatísticas, auditoria, organizações, contratos), que o operador continua a ver porque sem isso não há suporte nem faturação. Uma delegação tem âmbito, motivo escrito (10 a 300 caracteres, verificado pela base de dados), validade até 7 dias e autor, expira sozinha e fica em auditoria. **A transparência é parte da funcionalidade**: a própria organização vê as delegações sobre si, com o motivo — daí `access.view` e não só `access.manage`. **É a primeira migração desta série que muda comportamento**, e o único efeito visível é o pretendido: o nome do perfil desaparece do painel de estatísticas do operador; os cartões e os números continuam todos lá. Testes: 22 verificações na secção 15 nova do `test-migrations.sh`, com uma mutação de controlo que repõe a política antiga, mais as da secção 12 do verificador funcional. **Falta**: aplicar a 0013 em produção, **depois** da 0012 e antes do deploy — os dois são do dono |
@@ -127,7 +131,7 @@ Fase 5 (antes de gravar os chips definitivos):
 
 ## Decisões
 
-Ver `docs/adr/` (0001 a 0033). Os clientes particulares como organizações de um estão no ADR-0033. O número de saltos de proxy medido em vez de inferido está no ADR-0032. A estratégia de testes e a API simulada estão no ADR-0009; os códigos de erro da API simulada a confirmar pelo backend estão no complemento do ADR-0004. O ambiente local em Docker e as imagens de deploy estão no ADR-0029; os substitutos locais do Storage e do email, no ADR-0030; o arranque sem dados de demonstração, no ADR-0031.
+Ver `docs/adr/` (0001 a 0040). Os clientes particulares como organizações de um estão no ADR-0033. As quatro decisões da evolução: o modo de redirecionamento com lista de domínios aprovados e ecrã intermédio, no ADR-0037; a captação de contactos na página pública, no ADR-0038; o domínio próprio como porta adicional, com posse provada por DNS, no ADR-0039; e a faturação com confirmação manual do pagamento, sem corte de serviço, no ADR-0040. O número de saltos de proxy medido em vez de inferido está no ADR-0032. A estratégia de testes e a API simulada estão no ADR-0009; os códigos de erro da API simulada a confirmar pelo backend estão no complemento do ADR-0004. O ambiente local em Docker e as imagens de deploy estão no ADR-0029; os substitutos locais do Storage e do email, no ADR-0030; o arranque sem dados de demonstração, no ADR-0031.
 
 Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
 
@@ -137,6 +141,7 @@ Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
 
 ## Alterações recentes
 
+- 2026-12-16: **as quatro funcionalidades da evolução que faltavam (T-BE-29 a T-BE-32)** — modo de redirecionamento do cartão (ADR-0037, migração 0014), captação de contactos na página pública (ADR-0038, migração 0015), domínio próprio por cliente (ADR-0039, migração 0016) e faturação com confirmação manual (ADR-0040, migração 0017). **Nenhum endereço NFC muda e nenhum cartão em circulação é afetado**: o redirecionamento muda o que a plataforma responde, não o que está gravado, e o domínio próprio é uma porta adicional para a mesma página. As quatro migrações são aditivas e as duas que criam serviços criam-nos **não contratados**, por isso nada muda para nenhum cliente até o operador contratar.
 - 2026-12-16: **«Empresas» passa a «Clientes» na interface (T-BE-28)** — a última tarefa que não dependia de uma decisão do dono. Só textos e rotas do painel: o endereço antigo `/painel/empresas` é reencaminhado, e nada muda na base de dados nem na API.
 - 2026-12-15: **inventário de cartões físicos (T-BE-26, ADR-0035)** e **acesso delegado aos dados privados (T-BE-27, ADR-0036)** — o plástico passa a existir no modelo, separado do cartão lógico, e o operador da plataforma deixa de aceder aos perfis e aos envios de contacto dos clientes por ser operador.
 - 2026-12-15: **serviços contratados por organização (T-BE-25, ADR-0034)** — o conflito arquitetural mais sério do diagnóstico, resolvido.
@@ -492,9 +497,10 @@ Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
 
 Verificado a 2026-12-10; as linhas que não dizem a data são de verificações anteriores e não foram
 repetidas desde então (o gitleaks em contentor e os e2e).
-- `pnpm typecheck`: sem erros (2026-12-15, 3 pacotes).
-- `pnpm lint`: sem erros nem avisos (2026-12-15). **É na raiz**, não `pnpm -r lint`: o `packages/shared` não tem esse script e o recursivo falha logo ali.
-- `pnpm -r test`: **793 testes a passar** (111 em `packages/shared`, 424 em `apps/web`, 258 em `apps/api`; mais 46 de integração ignorados sem `DB_INTEGRATION=1`). Verificado a 2026-12-16. Os 2 mais recentes são da T-BE-28 (os dois endereços antigos de `/painel/empresas` a reencaminharem para `/painel/clientes`, um deles com o id do cliente). Antes deles, 62 da T-BE-26 e da T-BE-27 (os conversores do inventário com o estado fora da lista fechada a ler-se como `stock`; os contratos das séries, dos destinos da devolução e do motivo da delegação; 17 da API simulada do inventário — incluindo a atribuição única, a reatribuição depois da devolução e a unidade de outra organização recusada — e 13 da dos acessos; a página de inventário de ponta a ponta e a de acessos nos dois papéis; e o passaporte do cartão a ligar e a desligar o plástico). Antes deles, 24 da T-BE-25 (a interseção papel ∩ serviços, incluindo o limite da isenção do operador; o `requirePermission` com os dois códigos de erro, em `common/access.test.ts` — que não existia; os serviços na sessão e o que acontece quando a leitura falha; o menu e a rota direta a seguirem o contrato; e o contrato restrito no formulário). Antes deles, 10 da T-BE-24 (a regra do membro único de um particular, com a organização a ser lida da base de dados; o `kind` por omissão no pedido de criação; o seletor e a recusa na interface). Antes deles, 19 do módulo `diagnostics` (13 fixam a semântica do `trust proxy` com pedidos reais, 6 a autorização por papel).
+- `pnpm typecheck`: sem erros (2026-12-16, 3 pacotes).
+- `pnpm lint`: sem erros nem avisos (2026-12-16). **É na raiz**, não `pnpm -r lint`: o `packages/shared` não tem esse script e o recursivo falha logo ali.
+- `pnpm -r test`: **923 testes a passar** (163 em `packages/shared`, 462 em `apps/web`, 298 em `apps/api`; mais 46 de integração ignorados sem `DB_INTEGRATION=1`). Verificado a 2026-12-16. Os 130 mais recentes são das T-BE-29 a T-BE-32: 10 do `sameHost` e do modo do cartão no contrato, 4 do ecrã intermédio do redirecionamento e 4 do destino na página do cartão (T-BE-29); 11 do contrato do formulário público, 5 do controlador, 5 do formulário e 6 da página dos contactos recebidos (T-BE-30); 8 do contrato, 12 do controlador e do serviço de DNS — com o `node:dns` substituído — e 7 da página dos domínios (T-BE-31); 12 dos conversores da faturação (incluindo o `bigint` que o driver entrega como texto), 12 do contrato e 8 da página de faturação (T-BE-32); mais 20 de permissões e validadores partilhados. Três fixtures tiveram de crescer com os contratos (o cartão com `mode`, a resposta pública com `leadForm`, as estatísticas com `leads`) e o `src/test/setup.ts` passou a limpar o store de avisos entre testes — sem isso, um aviso de um teste aparecia no seguinte e os `findByText` encontravam dois. Antes deles, 2 da T-BE-28 (os endereços antigos de `/painel/empresas` a reencaminharem). Antes deles, 62 das T-BE-26 e T-BE-27, 24 da T-BE-25, 10 da T-BE-24 e 19 do módulo `diagnostics`.
+- `scripts/test-migrations.sh`: **185 verificações a passar** contra um cluster PostgreSQL 17 temporário (2026-12-16; eram 130 antes das T-BE-29 a T-BE-32). As quatro secções novas (16 a 19) somam 49: o cartão antigo em modo perfil com o token intacto, o estado incoerente recusado pela base de dados, o formulário público ligado só com o serviço contratado, a vista dos domínios a esconder o que não está verificado, a moeda fixa e o cliente com faturas que não se apaga. A secção 3 (idempotência) passou a largar as vistas públicas antes da segunda passagem: `create or replace view` **não pode retirar colunas**, e as vistas cresceram com a 0014 e a 0015 — é a mesma «armadilha da ordem» da lista de ações do `audit_logs`.
 - `scripts/docker-local.sh`: **11 verificações a passar** e o stack completo de pé (2026-12-10). `scripts/docker-verificar.sh`: **171 verificações funcionais a passar, mais 24 pela base de dados** (2026-12-15; eram 127 mais cedo no mesmo dia, 108 a 2026-12-14 e 97 a 2026-12-10). **Estava a falhar no primeiro login desde a migração 0007** e ninguém o sabia — ver T-BE-23; voltou a correr de ponta a ponta depois da correção. Inclui 4 verificações novas do `GET /api/diagnostics/forwarding`: 403 ao `company_editor`, 200 ao `platform_admin`, a cadeia devolvida sem filtragem, e uma cadeia forjada que não é tomada como IP do cliente.
 - gitleaks 8.30.1 (em contentor): 8 ocorrências, **todas em ficheiros ignorados pelo Git** (`.docker/env` e `apps/web/dist/`); zero no que seria commitado.
 - `pnpm --filter @nfc-business/web test:e2e`: **54 execuções a passar** (27 testes × `desktop` e `mobile-360`), contra o build com a CSP de produção.
@@ -509,7 +515,128 @@ repetidas desde então (o gitleaks em contentor e os e2e).
 
 ## Registo de continuidade
 
-### Retomar aqui (sessão de 2026-12-15, segunda parte, continuada a 2026-12-16)
+### Retomar aqui (sessão de 2026-12-16, segunda parte)
+
+**Última tarefa: T-BE-32 (faturação e pagamentos, ADR-0040).** Na mesma sessão, e antes dela, **T-BE-29
+(modo de redirecionamento do cartão, ADR-0037), T-BE-30 (captação de contactos na página pública,
+ADR-0038) e T-BE-31 (domínio próprio por cliente, ADR-0039)** — as quatro funcionalidades da evolução para
+plataforma empresarial que ainda estavam por fazer. Foram feitas de seguida, a pedido expresso do dono
+(«fazer tudo e depois testar tudo passo a passo»), e por isso os testes correram **todos no fim** e não
+tarefa a tarefa.
+
+**A restrição que mandou em tudo**: não alterar os endereços NFC existentes nem obrigar ninguém a
+reprogramar cartões em circulação. É ela que explica as duas decisões mais importantes:
+
+- **O redirecionamento muda o que a plataforma responde, não o que está gravado** (T-BE-29). O chip
+  continua a apontar para `<origem>/c/<token>`; o que muda é a resposta. O destino tem de estar num
+  domínio que o operador aprovou (`app.redirect_domains`), a própria origem da plataforma é recusada, e a
+  plataforma **não responde com um 302**: mostra quem é o cartão e para onde vai, e deixa o visitante ficar
+  no cartão. O perfil é sempre o destino de reserva — garantido nos dois sentidos (a base de dados recusa
+  `mode = 'redirect'` sem destino; a vista pública despromove um destino que já não passe na validação).
+- **O domínio próprio é uma porta adicional, não um endereço novo** (T-BE-31). `cartao.exemplo.co.mz` serve
+  a mesma página do mesmo perfil, e a posse prova-se com um registo TXT. Era a única forma de atender o
+  pedido sem contrariar o ADR-0026. O «mini-site» é a página pública e nada mais: não há construtor de
+  páginas nem HTML de terceiros, que mexeria com a regra 7 e com a CSP.
+
+**As outras duas decisões:**
+
+- **A captação de contactos é a única escrita que um visitante sem sessão faz numa tabela de cliente**
+  (T-BE-30), e o caminho é apertado por isso: o alvo é o cartão (a organização resolve-se no servidor), a
+  mensagem não aceita links nem HTML, há campo-armadilha, limite por IP e por cartão, e a resposta é
+  **sempre 204** — um formulário público que distingue casos é um enumerador de cartões. O formulário só
+  aparece com o serviço contratado **e** o interruptor do perfil ligado, e as duas condições são cruzadas
+  dentro da vista `app.public_profiles`, não no código.
+- **A faturação regista, não cobra** (T-BE-32). Nem o M-Pesa nem o e-Mola têm interface pública que se
+  possa assumir sem contrato, e inventar um adaptador seria inventar uma dependência. O que existe é o
+  registo do que foi faturado e do que foi pago, com método e referência da transação; quando houver
+  contrato, um adaptador cria o mesmo registo. O estado `paid` vem da **soma dos pagamentos**, não de um
+  botão. E **uma fatura por pagar não corta serviço nenhum**: quem lê um cartão não tem contrato com a
+  plataforma, e o chip está gravado.
+
+**Estado exato.** `main` em `10dc389`, com **12 commits por fazer push** (os 9 de sessões anteriores, os 2
+das T-BE-26/27 e o da T-BE-28), e o trabalho destas quatro tarefas **por commitar** — quatro commits novos,
+um por tarefa. Testes: **923 unitários**, 185 no `test-migrations.sh` sobre **17 migrações**, typecheck e
+lint limpos. **O verificador funcional do stack (`docker-verificar.sh`) não correu**: o Docker não estava a
+correr neste Mac. As quatro secções novas (13 a 16) estão escritas e com a sintaxe verificada
+(`node --check`), mas **nunca foram executadas** — é a primeira coisa a fazer quando houver Docker.
+
+**Documentação em dia.** Nesta sessão ficaram escritos os ADR-0037 a ADR-0040, as quatro linhas novas de
+`docs/requirements.md` (com os critérios de cada tarefa e o que deles está verificado), o
+`docs/codebase-graph.md` (pacote partilhado, handlers, funcionalidades, controladores, endpoints, tabelas,
+migrações 0014 a 0017 e três regras novas na secção «Testes a repetir») e a **secção 8 nova do
+`docs/deploy.md`**, com os cinco passos do domínio próprio — incluindo o único que a plataforma não pode dar
+sozinha, acrescentar o domínio ao projeto do alojamento. Corrigiu-se também uma consequência do ADR-0039 que
+já não era verdade (dizia que a resolução do domínio ficava em `sessionStorage`).
+
+**Cinco coisas desta sessão que vale a pena lembrar:**
+1. **O store de avisos sobrevivia entre testes.** É um store ao nível do módulo com 6 s de desaparecimento
+   automático, e nada o limpava entre testes: um aviso de um teste aparecia no seguinte e os `findByText`
+   encontravam dois elementos — o que a Testing Library transforma num *timeout*, não num erro claro.
+   Resolvido com `resetToasts()` no `src/test/setup.ts`. Custou meia hora a diagnosticar porque a falha
+   parecia lentidão.
+2. **`create or replace view` não pode retirar colunas.** A secção 3 do `test-migrations.sh` (reaplicar
+   tudo) falhava na 0001, porque a vista já tinha as colunas que a 0014 e a 0015 lhe acrescentaram. É a
+   mesma «armadilha da ordem» da lista de ações do `audit_logs`, agora nas vistas.
+3. **`gen_random_bytes` é do pgcrypto**, que o cluster de teste não tem. O segredo da verificação de
+   domínio passou a vir de `gen_random_uuid()`, como os ids desta base de dados — mesma aleatoriedade, sem
+   depender de uma extensão.
+4. **O formulário do cliente novo deixou de marcar tudo.** `DEFAULT_SERVICES` (os cinco serviços base)
+   separa o que um cliente novo traz marcado do catálogo inteiro: `leads` e `custom_domain` são serviços
+   acrescentados e ninguém os ganha sem os pedir — é o mesmo critério do `default_contracted` das
+   migrações 0015 e 0016.
+5. **Duas regras do lint apanharam código que eu tinha escrito mal**: um `setState` dentro de um efeito
+   (o domínio do destino é um cálculo puro e passou a ser feito na renderização) e o uso de
+   `sessionStorage` para guardar a resolução do domínio — que é estado da aplicação no armazenamento do
+   browser (regra 1). O cache passou a ser o do próprio browser, que a resposta já traz
+   (`Cache-Control: public, max-age=60`) e que expira sozinho quando o domínio muda de dono.
+
+**O que falta, por ordem — os primeiros são todos do dono:**
+1. **Correr o verificador funcional com o Docker a correr**: `bash scripts/docker-local.sh --recriar` (é
+   preciso o `--recriar` por causa das quatro migrações novas) e depois `bash scripts/docker-verificar.sh`.
+   As secções 13 a 16 do `scripts/docker/verificar.mjs` nunca foram executadas.
+2. **Push dos commits locais** (12 feitos, mais os quatro destas tarefas). Push e pull request são do dono;
+   o `gh` não está instalado neste Mac.
+3. **Iniciar sessão em produção e confirmar que entra.** Continua a ser a pendência mais importante: é o
+   risco da fase B do ADR-0027. **Se não entrar:** reverter o deploy no Render; as migrações não precisam
+   de ser desfeitas.
+4. **Medir a cadeia de proxies e fechar a T-BE-22** — `GET /api/diagnostics/forwarding` com sessão de
+   `platform_admin`, usar o `recommendedHops` como `TRUST_PROXY_HOPS` no painel do Render **e** no
+   `render.yaml`, redeployar, e fechar com `bash scripts/check-production.sh --rate-limits`.
+5. **Aplicar as migrações 0010 a 0017 em produção** (`supabase/aplicar-pendentes.sql` inteiro, que já as
+   inclui todas, é o caminho recomendado). **As regras de ordem:** aplicar uma migração anterior depois de
+   uma posterior tira as ações da posterior da lista fechada do `audit_logs` e pode reverter as vistas
+   públicas; a **0011 tem de estar aplicada antes do deploy do código da T-BE-25**; e cada uma das 0012 a
+   0017 antes do deploy do código da tarefa correspondente — sem as tabelas, os endpoints novos respondem
+   com erro. A 0013 é a única que muda comportamento ao ser aplicada. As 0015 e 0016 criam serviços **não
+   contratados**: depois de aplicadas, nenhum cliente ganha nada até o operador contratar o serviço no
+   formulário do cliente.
+6. **Acrescentar cada domínio próprio ao projeto do alojamento** (Vercel ou Cloudflare Pages) e emitir o
+   certificado, à medida que forem registados. A plataforma não pode fazer este passo sozinha; está
+   documentado no `docs/deploy.md`.
+7. **Confirmar o interruptor do deploy automático no painel do Render** (Settings → Build & Deploy →
+   Auto-Deploy → Off), porque a alteração ao `render.yaml` pode ser inerte.
+8. Resto das pendências do dono, inalteradas: cópia de segurança fora do Mac e primeiro teste de restauro
+   (critério 3 da T-BE-09), contactos e simulação do plano de incidentes (T-BE-10), proteger o `main` no
+   GitHub, alertas do Dependabot, «After CI Checks Pass» no Render, e os modelos de email e Redirect URLs
+   no Supabase Auth.
+
+**O que ficou por fazer dentro destas quatro tarefas** (registado aqui para não se perder):
+- **Verificação periódica dos domínios próprios**: um domínio verificado que deixe de apontar para o
+  alojamento continua `verified` na base de dados. Não há reverificação automática.
+- **Avisos de vencimento e relatório de dívida por cliente**: a faturação regista, mas não avisa ninguém.
+- **Série fiscal**: a referência `FT-<ano>-<6 hex>` é deliberadamente não sequencial e **não** é uma série
+  fiscal. Se tiver de o ser em Moçambique, é um ADR novo e provavelmente software certificado.
+- **Envio de SMS pelo servidor** e o resto do que já estava pendente, sem alterações.
+
+**Como verificar em local**: `bash scripts/test-migrations.sh` (185 verificações, 17 migrações);
+`pnpm -r test` (923); `pnpm typecheck` e `pnpm lint` (o lint é na raiz, **não** `pnpm -r lint`: o
+`packages/shared` não tem esse script). Com Docker: `bash scripts/docker-local.sh --recriar` e
+`bash scripts/docker-verificar.sh`. Contra produção: `bash scripts/check-production.sh` (26 OK) e
+`--rate-limits` (3 falhas conhecidas até a T-BE-22 fechar).
+
+---
+
+### Sessão anterior (2026-12-15, segunda parte, continuada a 2026-12-16)
 
 **Última tarefa: T-BE-28 («Empresas» passa a «Clientes» na interface).** Antes dela, na mesma sessão,
 **T-BE-26 (inventário de cartões físicos, ADR-0035) e T-BE-27 (acesso delegado aos dados privados,
@@ -889,7 +1016,7 @@ se não precisar dele (`docker stop baquirxxxx-postgres-1`). Não o parei por n�
 1. ~~Reposição do MFA por um administrador~~ — **feita a 2026-11-20** (T-BE-12, ADR-0023), e o caso de isolamento de `isolation.integration.test.ts` **passou a correr a 2026-12-04** (T-BE-16): nada em falta.
 2. ~~Procedimento de gravação dos chips NFC~~ — **feito a 2026-12-02** (T-BE-14, ADR-0026, `docs/gravacao-dos-chips.md`). Falta só o dono gravar o primeiro chip, depois do domínio próprio.
 3. ~~Papel e empresa a partir de `app.users`: fase B~~ — **feita a 2026-12-09** (T-BE-20, ADR-0027). Falta ao dono aplicar o `supabase/aplicar-pendentes.sql` (agora inclui a 0007) ANTES de o deploy entrar em produção.
-4. ~~Clientes particulares no modelo~~ — **feito a 2026-12-14** (T-BE-24, ADR-0033, migração 0010). ~~Serviços contratados por organização~~ — **feito a 2026-12-15** (T-BE-25, ADR-0034, migração 0011): o `can()` passou a *papel ∩ serviços*. Falta ao dono aplicar a 0010 e a 0011 em produção e o deploy do código — **a 0011 antes do deploy**. ~~Inventário de cartões físicos~~ — **feito a 2026-12-15** (T-BE-26, ADR-0035, migração 0012). ~~Acesso delegado aos dados privados~~ — **feito a 2026-12-15** (T-BE-27, ADR-0036, migração 0013): o operador deixou de aceder aos perfis e aos envios de contacto por ser operador. Falta ao dono aplicar a 0010, a 0011, a 0012 e a 0013 em produção e o deploy do código — **cada migração antes do deploy do código que depende dela**. A seguir, na evolução, **só depois de o dono decidir**: domínio próprio por cliente, pagamentos locais, formulários públicos de captação, e o modo de redirecionamento do cartão (ver «Retomar aqui»).
+4. ~~Clientes particulares no modelo~~ — **feito a 2026-12-14** (T-BE-24, ADR-0033, migração 0010). ~~Serviços contratados por organização~~ — **feito a 2026-12-15** (T-BE-25, ADR-0034, migração 0011): o `can()` passou a *papel ∩ serviços*. Falta ao dono aplicar a 0010 e a 0011 em produção e o deploy do código — **a 0011 antes do deploy**. ~~Inventário de cartões físicos~~ — **feito a 2026-12-15** (T-BE-26, ADR-0035, migração 0012). ~~Acesso delegado aos dados privados~~ — **feito a 2026-12-15** (T-BE-27, ADR-0036, migração 0013): o operador deixou de aceder aos perfis e aos envios de contacto por ser operador. Falta ao dono aplicar a 0010, a 0011, a 0012 e a 0013 em produção e o deploy do código — **cada migração antes do deploy do código que depende dela**. ~~Modo de redirecionamento do cartão~~ — **feito a 2026-12-16** (T-BE-29, ADR-0037, migração 0014). ~~Captação de contactos na página pública~~ — **feita a 2026-12-16** (T-BE-30, ADR-0038, migração 0015). ~~Domínio próprio por cliente~~ — **feito a 2026-12-16** (T-BE-31, ADR-0039, migração 0016). ~~Faturação com confirmação manual~~ — **feita a 2026-12-16** (T-BE-32, ADR-0040, migração 0017). Falta ao dono aplicar as migrações 0010 a 0017 **por ordem crescente** (ver a armadilha da ordem em «Retomar aqui») e, para a T-BE-31, acrescentar cada domínio próprio ao projeto do alojamento.
 5. **Medir a cadeia de proxies e fechar a T-BE-22** — `GET /api/diagnostics/forwarding` como `platform_admin` (ADR-0032). Substitui a antiga tarefa «confirmar o `TRUST_PROXY_HOPS=2`»: o número não se confirma por suposição, mede-se.
 6. **Correr `scripts/check-production.sh` depois do próximo deploy** (critério 1 da T-BE-13). Quatro das 26 verificações falham hoje porque as correções ainda não estão publicadas.
 7. ~~T-FE-26 (axe)~~, ~~T-FE-27 (Playwright)~~ e ~~T-BE-16 (integração sem Supabase)~~ — **feitas** (2026-11-20, 2026-12-02 e 2026-12-04). Com a T-FE-27 fechou também a T-FE-01. A RNF-FE-09 está cumprida. **Quando o CI correr os passos novos pela primeira vez**, confirmar que passam também no runner: o job `e2e` (mais lento do que este Mac; há `retries: 1`) e o passo de integração do job «Base de dados» (liga ao serviço `postgres` com `scram-sha-256`, ao contrário do cluster local que usa `trust`).

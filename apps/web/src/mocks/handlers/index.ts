@@ -5,6 +5,7 @@ import { accessHandlers } from './access';
 import { analyticsHandlers } from './analytics';
 import { auditHandlers } from './audit';
 import { authHandlers } from './auth';
+import { billingHandlers } from './billing';
 import { cardHandlers } from './cards';
 import { companyHandlers } from './companies';
 import { contactShareHandlers } from './contact-shares';
@@ -33,6 +34,7 @@ export const handlers: HttpHandler[] = [
   ...redirectHandlers,
   ...leadHandlers,
   ...domainHandlers,
+  ...billingHandlers,
   ...publicHandlers,
   http.all('/api/*', () => failure(404, 'not_found')),
 ];

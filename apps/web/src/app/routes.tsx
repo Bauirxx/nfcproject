@@ -18,6 +18,7 @@ import { LeadsPage } from '@/features/leads/leads-page';
 import { StatsPage } from '@/features/analytics/stats-page';
 import { ThemesPage } from '@/features/themes/themes-page';
 import { AuditPage } from '@/features/audit/audit-page';
+import { BillingPage } from '@/features/billing/billing-page';
 import { MembersPage } from '@/features/members/members-page';
 import { SendContactPage } from '@/features/contact-sending/send-contact-page';
 import { ProfileEditorPage } from '@/features/profiles/profile-editor-page';
@@ -79,6 +80,11 @@ export const routes: RouteObject[] = [
               {
                 element: <RequirePermission permission="inventory.manage" />,
                 children: [{ path: 'inventario', element: <InventoryPage /> }],
+              },
+              {
+                // «Faturação» aparece aos dois lados: o operador emite, o cliente lê as suas faturas (T-BE-32).
+                element: <RequirePermission permission="billing.view" />,
+                children: [{ path: 'faturacao', element: <BillingPage /> }],
               },
               {
                 element: <RequirePermission permission="domains.manage" />,

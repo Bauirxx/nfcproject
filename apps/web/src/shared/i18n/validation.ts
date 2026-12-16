@@ -25,6 +25,9 @@ const messages: Record<string, string> = {
   low_contrast_text: 'O texto não tem contraste suficiente sobre o fundo (mínimo 4,5:1).',
   low_contrast_primary: 'A cor principal não tem contraste suficiente sobre o fundo (mínimo 3:1).',
   file_too_large: 'O ficheiro tem mais de 2 MB.',
+  invalid_amount: 'Escreva um valor em meticais, por exemplo 1500 ou 1500,50.',
+  too_small: 'O valor tem de ser maior do que zero.',
+  too_big: 'O valor é demasiado alto.',
   invalid_value: FALLBACK,
 };
 

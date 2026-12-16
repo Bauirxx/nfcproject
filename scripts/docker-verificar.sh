@@ -89,6 +89,11 @@ delete from app.audit_logs where company_id in (select id from app.companies whe
 -- Os lotes do inventário não pertencem a nenhuma organização, por isso não saem com elas (T-BE-26).
 delete from app.card_units where lot_id in (select id from app.card_lots where reference like 'L-VER-%');
 delete from app.card_lots where reference like 'L-VER-%';
+-- As faturas e os pagamentos são `on delete restrict` de propósito (T-BE-32): apagar o cliente não apaga o
+-- histórico do que lhe foi faturado. Aqui, numa base de dados local e só para as empresas da verificação,
+-- apagam-se antes das empresas — em produção um cliente com faturas desativa-se, não se apaga.
+delete from app.payments where company_id in (select id from app.companies where name like 'Verificacao %');
+delete from app.invoices where company_id in (select id from app.companies where name like 'Verificacao %');
 -- Os domínios de destino não pertencem a nenhuma organização (T-BE-29): saem pelo nome.
 delete from app.redirect_domains where domain like 'destino-%.exemplo.test';
 with apagadas as (delete from app.companies where name like 'Verificacao %' returning 1) select count(*) from apagadas;
@@ -257,6 +262,16 @@ fi
 # e não lhe escreve. Um `insert` que a RLS não autoriza é recusado com erro, porque há `with check`.
 verificar 'o cliente não acrescenta domínios de destino' 'recusado' \
   "$(foi_recusado "$(como_backend_na_empresa "$EMPRESA" "insert into app.redirect_domains (domain) values ('rls.exemplo.test');")")"
+
+# T-BE-32: a faturação é dado de operação (ADR-0040) — o operador vê-a, porque sem isso não a emite; a
+# organização vê a sua, porque quem não vê o que lhe é faturado não pode contestar nada.
+verificar 'o contexto de operador lê as faturas (dados de operação)' 'sim' \
+  "$(como_operador 'select count(*) from app.invoices;' | sed -n '2p' | tr -d '[:space:]' | sed 's/^0$/nao/;s/^[1-9].*/sim/')"
+verificar 'e a organização não escreve nas suas próprias faturas' 'recusado' \
+  "$(foi_recusado "$(como_backend_na_empresa "$EMPRESA" "insert into app.invoices (company_id, reference, description, amount_cents) values ('$EMPRESA', 'FT-RLS-0001', 'Fatura inventada pelo cliente', 100);")")"
+verificar 'nem regista pagamentos a si própria' 'recusado' \
+  "$(foi_recusado "$(como_backend_na_empresa "$EMPRESA" "insert into app.payments (invoice_id, company_id, method, amount_cents) select id, company_id, 'cash', 100 from app.invoices limit 1;")")"
+
 verificar 'nenhuma password nem token nos audit_logs' 'nao' \
   "$(como_postgres "select count(*) > 0 from app.audit_logs where (to_jsonb(app.audit_logs.*)::text ~* '(password|secret|bearer |eyJ)')" | tail -1 | tr -d '[:space:]' | sed 's/^t$/sim/;s/^f$/nao/')"
 

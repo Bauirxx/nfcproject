@@ -902,10 +902,58 @@ check 'e deixa de aparecer se a organização for desativada' \
           select count(*)::text from app.public_hosts where hostname = 'cartao.exemplo.co.mz'")" '0'
 sql "update app.companies set status = 'active' where id = 'co_t_red'" >/dev/null
 check 'domain.verified está na lista da auditoria' "$(acao_na_lista domain.verified)" 't'
+
 echo
+echo '19. Faturação e pagamentos (migração 0017; T-BE-32)'
+run "$MIGRATIONS/0017_faturacao_e_pagamentos.sql" >/dev/null
+check 'um valor não positivo é recusado' \
+  "$(psql "$URL" -q -c "insert into app.invoices (company_id, reference, description, amount_cents)
+       values ('co_t_red', 'FT-T-0001', 'Mensalidade de teste', 0)" 2>&1 |
+     grep -c 'amount_cents' || true)" '1'
+check 'a moeda é fixa em MZN' \
+  "$(psql "$URL" -q -c "insert into app.invoices (company_id, reference, description, amount_cents, currency)
+       values ('co_t_red', 'FT-T-0002', 'Mensalidade de teste', 150000, 'USD')" 2>&1 |
+     grep -c 'currency' || true)" '1'
+check 'uma fatura válida nasce emitida' \
+  "$(sql "insert into app.invoices (company_id, reference, description, amount_cents)
+            values ('co_t_red', 'FT-T-0003', 'Mensalidade de teste', 150000);
+          select status from app.invoices where reference = 'FT-T-0003'")" 'issued'
+check 'a referência é única em toda a plataforma' \
+  "$(psql "$URL" -q -c "insert into app.invoices (company_id, reference, description, amount_cents)
+       values ('co_t_red', 'FT-T-0003', 'Outra', 100)" 2>&1 | grep -ci 'duplicate key\|unique' || true)" '1'
+# O histórico do que foi faturado não se apaga com o cliente (regra 11).
+check 'apagar o cliente com faturas é recusado (on delete restrict)' \
+  "$(psql "$URL" -q -c "delete from app.companies where id = 'co_t_red'" 2>&1 |
+     grep -ci 'foreign key\|violates' || true)" '1'
+check 'um pagamento com valor não positivo é recusado' \
+  "$(psql "$URL" -q -c "insert into app.payments (invoice_id, company_id, method, amount_cents)
+       select id, company_id, 'mpesa', 0 from app.invoices where reference = 'FT-T-0003'" 2>&1 |
+     grep -c 'amount_cents' || true)" '1'
+check 'um método fora da lista fechada é recusado' \
+  "$(psql "$URL" -q -c "insert into app.payments (invoice_id, company_id, method, amount_cents)
+       select id, company_id, 'bitcoin', 1000 from app.invoices where reference = 'FT-T-0003'" 2>&1 |
+     grep -c 'method' || true)" '1'
+check 'um pagamento por M-Pesa é aceite e guardado em centavos' \
+  "$(sql "insert into app.payments (invoice_id, company_id, method, reference, amount_cents)
+            select id, company_id, 'mpesa', 'PP-T-0001', 50000 from app.invoices where reference = 'FT-T-0003';
+          select sum(amount_cents)::text from app.payments
+            where invoice_id = (select id from app.invoices where reference = 'FT-T-0003')")" '50000'
+
+# 19.2 RLS: ler é da própria organização ou da plataforma; escrever é só da plataforma.
+check 'a escrita nas faturas é só da plataforma' \
+  "$(sql "select count(*)::text from pg_policies where schemaname = 'app' and tablename = 'invoices'
+            and cmd <> 'SELECT' and qual like '%is_platform_admin%' and qual not like '%company_id%'")" '1'
+check 'e a leitura chega à própria organização' \
+  "$(sql "select count(*)::text from pg_policies where schemaname = 'app' and tablename = 'invoices'
+            and cmd = 'SELECT' and qual like '%app.company_id%'")" '1'
+check 'invoice.issued está na lista da auditoria' "$(acao_na_lista invoice.issued)" 't'
+check 'payment.recorded também' "$(acao_na_lista payment.recorded)" 't'
 check 'e lead.deleted, da 0015, continua lá' "$(acao_na_lista lead.deleted)" 't'
 check 'e access.granted, da 0013, também' "$(acao_na_lista access.granted)" 't'
+
 psql "$URL" -v ON_ERROR_STOP=1 -q <<'SQL' >/dev/null
+delete from app.payments where company_id = 'co_t_red';
+delete from app.invoices where company_id = 'co_t_red';
 delete from app.custom_domains where company_id = 'co_t_red';
 delete from app.leads where company_id = 'co_t_red';
 delete from app.company_services where company_id = 'co_t_red';

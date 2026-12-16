@@ -1142,6 +1142,68 @@ try {
     'e os cartões continuam a responder no endereço gravado no chip');
   igual((await plataforma.pedir('/api/audit?action=domain.added&pageSize=5')).dados?.items?.[0]?.action, 'domain.added',
     'o registo do domínio fica na auditoria');
+
+  // ------------------------------------------------------------------------------------------------
+  secao('16. Faturação e pagamentos (T-BE-32)');
+
+  // Emitir é do operador. Um cliente não se fatura, nem se dá por pago.
+  igual((await regresso.pedir('/api/invoices', {
+    metodo: 'POST',
+    corpo: { companyId: empresaB, description: 'Mensalidade inventada', amountCents: 1 },
+  })).status, 403, 'o cliente não emite faturas');
+  igual((await plataforma.pedir('/api/invoices', {
+    metodo: 'POST',
+    corpo: { companyId: empresaB, description: 'Mensalidade de teste', amountCents: 0 },
+  })).status, 422, 'um valor de zero não é uma fatura');
+  const fatura = await plataforma.pedir('/api/invoices', {
+    metodo: 'POST',
+    corpo: { companyId: empresaB, description: `Mensalidade ${SUFIXO}`, amountCents: 150_000 },
+  });
+  igual(fatura.status, 201, 'o operador emite a fatura');
+  igual(fatura.dados?.status, 'issued', 'que nasce emitida');
+  igual(fatura.dados?.currency, 'MZN', 'na única moeda que a plataforma fatura');
+  igual(fatura.dados?.paidCents, 0, 'e sem nada pago');
+  certo(/^FT-\d{4}-[0-9A-F]{6}$/.test(fatura.dados?.reference ?? ''), 'com uma referência não sequencial');
+
+  // Ler é também do cliente: quem não vê o que lhe é faturado não pode contestar nada.
+  const faturasDoCliente = await regresso.pedir('/api/invoices');
+  igual(faturasDoCliente.status, 200, 'o administrador da organização vê as faturas dela');
+  igual((faturasDoCliente.dados?.items ?? []).length, 1, 'exatamente a que lhe foi emitida');
+  igual((faturasDoCliente.dados?.items ?? [])[0]?.companyName, null, 'sem o nome da organização, que só interessa ao operador');
+  igual((await editor.pedir('/api/invoices')).status, 403, 'e quem não gere a organização não chega lá');
+  igual((await editor.pedir(`/api/invoices/${fatura.dados?.id}`)).status, 403,
+    'nem pela fatura diretamente (verificação de posse, regra 2)');
+
+  // O estado vem da soma dos pagamentos, não de um botão.
+  const parcial = await plataforma.pedir(`/api/invoices/${fatura.dados?.id}/payments`, {
+    metodo: 'POST',
+    corpo: { method: 'mpesa', amountCents: 50_000, reference: `PP-${SUFIXO}` },
+  });
+  igual(parcial.status, 200, 'o operador regista um pagamento confirmado');
+  igual(parcial.dados?.paidCents, 50_000, 'a soma dos pagamentos aparece no contrato');
+  igual(parcial.dados?.status, 'issued', 'e meia fatura paga ainda é dívida');
+  igual((await plataforma.pedir(`/api/invoices/${fatura.dados?.id}/cancel`, { metodo: 'POST' })).dados?.error?.code,
+    'invoice_has_payments', 'uma fatura com pagamentos não se cancela: estorna-se, e isso é outro assunto');
+  const paga = await plataforma.pedir(`/api/invoices/${fatura.dados?.id}/payments`, {
+    metodo: 'POST',
+    corpo: { method: 'transfer', amountCents: 100_000 },
+  });
+  igual(paga.dados?.status, 'paid', 'o resto do valor fecha a fatura');
+  certo(typeof paga.dados?.paidAt === 'string', 'com a data em que ficou paga');
+  igual((paga.dados?.payments ?? []).length, 2, 'e os dois pagamentos registados, com o método de cada um');
+
+  // Uma fatura por pagar não corta serviço nenhum: quem lê um cartão não deve nada a ninguém (ADR-0040).
+  const porPagar = await plataforma.pedir('/api/invoices', {
+    metodo: 'POST',
+    corpo: { companyId: empresaA, description: `Em atraso ${SUFIXO}`, amountCents: 300_000, dueDate: '2020-01-01' },
+  });
+  igual(porPagar.status, 201, 'o operador emite uma fatura já vencida');
+  igual((await publico(`/api/public/cards/${tokenAtivo}`)).status, 200, 'e os cartões do cliente continuam a responder');
+  igual((await editor.pedir('/api/cards')).status, 200, 'e o cliente continua a gerir os seus cartões');
+  igual((await plataforma.pedir(`/api/invoices/${porPagar.dados?.id}/cancel`, { metodo: 'POST' })).dados?.status,
+    'cancelled', 'uma fatura sem pagamentos cancela-se');
+  igual((await plataforma.pedir('/api/audit?action=payment.recorded&pageSize=5')).dados?.items?.[0]?.action,
+    'payment.recorded', 'cada pagamento fica na auditoria (regra 11)');
 } catch (erro) {
   if (erro instanceof LimiteAtingido) {
     await limpar();

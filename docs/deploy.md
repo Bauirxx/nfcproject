@@ -67,16 +67,24 @@ O envio de emails do Supabase tem um limite baixo de mensagens por hora. Para pr
 
 ## 7. Migrações pendentes e o espelho de `app.users` (ADR-0027, fase A)
 
-**Atalho:** `supabase/aplicar-pendentes.sql` junta, por ordem, as dez migrações que faltam aplicar
-(`0001` corrigida, `0005`, `0006`, `0007`, `0008`, `0009`, `0010`, `0011`, `0012` e `0013`). Abra o SQL Editor, cole o
-ficheiro inteiro e carregue em Run; depois siga do ponto 2. Todas são idempotentes — aplicar duas vezes não
-faz diferença. Testado a 2026-12-04 contra um cluster com o estado da produção (a `0001` antiga mais a
-`0002` a `0004`), e a 2026-12-15 contra o PostgreSQL do stack local.
+**Atalho:** `supabase/aplicar-pendentes.sql` junta, por ordem, as catorze migrações que faltam aplicar
+(`0001` corrigida e `0005` a `0017`; as `0002` a `0004` já estão em produção e por isso não entram). Abra o SQL
+Editor, cole o ficheiro inteiro e carregue em Run; depois siga do ponto 2. Todas são idempotentes — aplicar
+duas vezes não faz diferença. Testado a 2026-12-04 contra um cluster com o estado da produção (a `0001` antiga
+mais a `0002` a `0004`), a 2026-12-15 contra o PostgreSQL do stack local, e a 2026-12-16 com as 0014 a 0017,
+outra vez contra um cluster com o estado da produção.
 
-**A ordem entre a 0009, a 0010, a 0011, a 0012 e a 0013 importa.** As cinco reescrevem a lista fechada de
-ações do `audit_logs` inteira, por isso aplicar uma delas **depois** de uma posterior remove as ações da
-posterior (`company.kind_changed`, `company.services_changed`, as quatro de `inventory.*`, as duas de
-`card.unit_*` e as duas de `access.*`) e o registo dessas ações passa a ser recusado pela base de dados. Correr este ficheiro inteiro, por ordem, repõe tudo; é por isso que ele é o caminho recomendado.
+**O ficheiro não corre numa base de dados vazia**, de propósito: salta as `0002` a `0004`, por isso num cluster
+limpo pára logo com `relation "app.audit_logs" does not exist`. Para o ensaiar fora da produção, aplique antes
+as `0001` a `0004` de `supabase/migrations/`.
+
+**A ordem entre a 0009 e a 0017 importa.** Todas elas reescrevem a lista fechada de ações do `audit_logs`
+inteira, por isso aplicar uma delas **depois** de uma posterior remove as ações da posterior
+(`company.kind_changed`, `company.services_changed`, as quatro de `inventory.*`, as duas de `card.unit_*`, as
+duas de `access.*`, as duas de `card.redirect_*` e as duas de `redirect_domain.*`, as duas de `lead.*`, as
+quatro de `domain.*`, e `invoice.issued`/`invoice.cancelled`/`payment.recorded`) e o registo dessas ações
+passa a ser recusado pela base de dados. Correr este ficheiro inteiro, por ordem, repõe tudo; é por isso que
+ele é o caminho recomendado.
 
 **A 0011 tem de estar aplicada antes do deploy do código da T-BE-25.** Com o código novo e sem a migração,
 `app.company_services` não existe, a sessão fica sem serviços contratados e — porque a permissão efetiva é
@@ -88,6 +96,13 @@ contrata todos os serviços às organizações que já existem.
 motivo: sem as tabelas, os endpoints novos do inventário (`/api/card-lots`, `/api/card-units/*`,
 `/api/card-assignments`, o passaporte do cartão) e dos acessos delegados (`/api/access-grants`) respondem
 com erro. A 0012 não muda comportamento nenhum.
+
+**As 0014 a 0017 têm de estar aplicadas antes do deploy do código das T-BE-29 a T-BE-32**, pelo mesmo
+motivo das anteriores: sem as tabelas e as colunas, os endpoints novos (`/api/redirect-domains`, `/api/leads`,
+`/api/custom-domains`, `/api/invoices`) e as vistas públicas com `mode` e `lead_form` respondem com erro.
+**Nenhuma das quatro muda comportamento ao ser aplicada:** os cartões nascem em modo `profile` (que é o que
+todos fazem hoje), a lista de domínios de destino começa vazia, e os serviços `leads` e `custom_domain`
+nascem **não** contratados — ninguém passa a ter o que não pediu.
 
 **A 0013 muda comportamento, e é a única desta série que muda.** Depois de aplicada, uma sessão de
 `platform_admin` deixa de ler `app.profiles` e `app.contact_shares` de qualquer organização (ADR-0036). O
@@ -116,7 +131,37 @@ Antes de mudar alguma coisa nas migrações, corra `scripts/test-migrations.sh`:
 PostgreSQL limpo e descartável, duas vezes, e verifica a regra 3 (RLS em todas as tabelas, políticas só
 para o `app_backend`, `app_backend` sem BYPASSRLS). O CI faz o mesmo no job `migrations`.
 
-## 8. Verificar a borda depois de cada deploy (ADR-0025)
+## 8. Domínio próprio de um cliente (ADR-0039)
+
+Um domínio próprio é uma **porta adicional**: `cartao.exemplo.co.mz` serve a mesma página pública do mesmo
+perfil. O endereço gravado no chip não muda, nenhum token muda e nenhum cartão em circulação é afetado
+(ADR-0026).
+
+A plataforma trata do registo e da prova de posse; o passo que falta é no alojamento, e é manual:
+
+1. **O cliente regista o domínio no painel** (`/painel/dominios`, permissão `domains.manage`, só com o
+   serviço `custom_domain` contratado). O painel mostra-lhe o registo a publicar:
+   `_nfc-business.<domínio>` IN TXT `<segredo>`.
+2. **O cliente publica o TXT** no DNS dele e carrega em «Verificar». A plataforma lê o TXT e compara com o
+   segredo; só então o domínio fica `verified`. A verificação está limitada a 10 por hora por organização.
+3. **O cliente aponta o domínio ao alojamento**, com o registo que o Vercel ou o Cloudflare Pages indicar
+   (`CNAME` para um subdomínio; `A`/`ALIAS` para um domínio de raiz).
+4. **No projeto do alojamento, acrescente o domínio** (no Vercel: Settings → Domains → Add) e espere pela
+   emissão do certificado. **Sem este passo o domínio não serve nada**, por mais `verified` que esteja na
+   base de dados: quem responde ao pedido é o alojamento, não a plataforma.
+5. **Confirme**: abrir `https://<domínio>/` tem de mostrar a página pública do perfil (é o
+   `GET /api/public/hosts/<domínio>` que a resolve), e `https://<domínio>/api/health` tem de responder
+   `{"status":"ok"}` — se não responder, o rewrite de `/api/*` não está a valer nesse domínio.
+
+Duas coisas a ter em conta:
+
+- **A ordem certa é esta.** Acrescentar o domínio ao alojamento antes de ele estar `verified` deixa-o a
+  responder a página do painel, não a do perfil.
+- **Um domínio verificado que deixe de apontar para o alojamento continua `verified`** na base de dados: a
+  reverificação periódica automática ainda não existe (registada em `PROJECT_STATE.md`). Se um cliente sair,
+  remova o domínio no painel **e** no projeto do alojamento.
+
+## 9. Verificar a borda depois de cada deploy (ADR-0025)
 
 ```sh
 scripts/check-production.sh

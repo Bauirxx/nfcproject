@@ -65,6 +65,13 @@ export const endpoints = {
     grants: '/api/access-grants',
     revoke: (grantId: string) => `/api/access-grants/${id(grantId)}/revoke`,
   },
+  /** Faturação e pagamentos (T-BE-32). */
+  billing: {
+    invoices: '/api/invoices',
+    invoice: (invoiceId: string) => `/api/invoices/${id(invoiceId)}`,
+    payments: (invoiceId: string) => `/api/invoices/${id(invoiceId)}/payments`,
+    cancel: (invoiceId: string) => `/api/invoices/${id(invoiceId)}/cancel`,
+  },
   /** Domínios próprios (T-BE-31). */
   domains: {
     list: '/api/custom-domains',

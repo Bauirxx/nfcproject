@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   Link2,
   Palette,
+  Receipt,
   ScrollText,
   Send,
   Settings,
@@ -45,6 +46,8 @@ export const navItems: readonly NavItem[] = [
   { to: '/painel/contactos-recebidos', label: navTexts.items.leads, icon: Inbox, permission: 'leads.view' },
   // «Domínios» aparece aos dois lados: o cliente regista o seu, o operador vê todos (T-BE-31).
   { to: '/painel/dominios', label: navTexts.items.domains, icon: Link2, permission: 'domains.manage' },
+  // «Faturação» aparece aos dois lados: o operador emite, o cliente lê as suas faturas (T-BE-32).
+  { to: '/painel/faturacao', label: navTexts.items.billing, icon: Receipt, permission: 'billing.view' },
   { to: '/painel/temas', label: navTexts.items.themes, icon: Palette, permission: 'themes.manage' },
   { to: '/painel/estatisticas', label: navTexts.items.analytics, icon: ChartColumn, permission: 'analytics.view' },
   { to: '/painel/auditoria', label: navTexts.items.audit, icon: ScrollText, permission: 'audit.view' },

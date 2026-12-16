@@ -44,7 +44,7 @@ Logs: `docker compose --env-file .docker/env logs -f api`.
 scripts/docker-verificar.sh
 ```
 
-**99 verificações funcionais** contra o stack de pé, que é a única forma de provar coisas que exigem a
+**As verificações funcionais** (247 afirmações escritas, algumas dentro de ciclos) contra o stack de pé, que é a única forma de provar coisas que exigem a
 plataforma inteira (o `pnpm test` não tem servidor; os testes de integração têm PostgreSQL mas não têm
 Auth):
 
@@ -60,7 +60,15 @@ Auth):
 | Eventos públicos | a lista fechada recusa o resto; e sem token CSRF nem o visitante anónimo passa |
 | Arranque da plataforma | sem o segundo fator, o `platform_admin` não cria empresas; criar a empresa convida o administrador dela; o papel e a empresa do convite são escritos pelo servidor |
 | Uploads e email locais | um SVG disfarçado de PNG é recusado pelos magic bytes; a foto é publicada em WebP e serve-se sem sessão; um nome fora do padrão ou uma travessia dão 404; o email fica em ficheiro e o destinatário aparece mascarado |
-| Privilégios na base de dados | o `app_backend` não alcança o schema `auth`; não altera nem apaga `audit_logs`; sem contexto de empresa a RLS não devolve nada |
+| Empresas e clientes particulares (T-BE-24) | um particular cria-se sem administrador; passar a particular acima de um membro é recusado; a mudança de tipo fica na auditoria |
+| Serviços contratados (T-BE-25) | tirar um serviço a um cliente faz a sessão já aberta perder o acesso no pedido seguinte, com `service_not_contracted`; o cliente não se contrata a si próprio, nem pela API nem pela base de dados |
+| Inventário de cartões físicos (T-BE-26) | séries repetidas entram uma só vez; o cliente não lê os lotes; a unidade atribuída é recusada a um segundo cliente; a devolução não toca no cartão lógico |
+| Acesso delegado (T-BE-27) | o motivo curto e os mais de 7 dias são recusados; o cliente vê quem lhe acedeu e não concede delegações; o operador não lê perfis, com ou sem delegação |
+| Modo de redirecionamento (T-BE-29) | um destino fora da lista de domínios é recusado; um cartão sem perfil não recebe destino; o cartão que encaminha continua a servir VCF; retirar o domínio não altera o cartão |
+| Captação de contactos (T-BE-30) | o formulário só aparece com o serviço contratado **e** o interruptor do perfil; a resposta é sempre 204; o campo-armadilha descarta em silêncio; o dono do perfil só vê os seus |
+| Domínio próprio (T-BE-31) | o domínio da plataforma é recusado; o domínio só é servido depois de verificado; `GET /api/public/hosts/:host` resolve o perfil |
+| Faturação (T-BE-32) | o estado vem da soma dos pagamentos; o pagamento parcial não marca `paid`; o `company_admin` vê e não emite; a fatura com pagamentos não se cancela e a cancelada não aceita pagamentos |
+| Privilégios na base de dados | o `app_backend` não alcança o schema `auth`; não altera nem apaga `audit_logs`; sem contexto de empresa a RLS não devolve nada; e o operador não lê `app.leads`, nem o cliente escreve em `app.redirect_domains`, `app.invoices` ou `app.payments` |
 
 **Cria o seu próprio mundo pela API** e apaga-o no fim, mesmo quando falha (ADR-0031): uma conta de
 plataforma com MFA, duas empresas criadas com `POST /api/companies`, e as contas de administrador que o
@@ -71,6 +79,11 @@ gatilho append-only do `audit_logs` recusa até o `on delete set null` da chave 
 limpeza desliga o gatilho dentro de uma transação, apaga só os registos das empresas da verificação,
 apaga-as, volta a ligá-lo e **confirma que ficou ligado**. Ficam os registos de auditoria sem empresa: o
 histórico não se apaga por desporto.
+
+**As secções 13 a 16 (T-BE-29 a T-BE-32) ainda não correram:** foram escritas a 2026-12-16, com a sintaxe
+verificada por `node --check`, mas nesse dia o Docker não estava disponível na máquina. Ao correr o
+verificador pela primeira vez depois disso, use `scripts/docker-local.sh --recriar` — são precisas as
+migrações 0014 a 0017.
 
 **Reinicia o backend antes de começar**, de propósito: os limites de tentativas são contadores em memória
 (regra 1: 5 logins por minuto por IP) e a verificação faz 5 logins. Sem o reinício, duas execuções no

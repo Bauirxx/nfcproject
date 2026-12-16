@@ -50,6 +50,9 @@ const byCode: Record<string, string> = {
   /** T-BE-31: domínio próprio. */
   domain_not_allowed: 'Este endereço não pode ser usado como domínio próprio.',
   domain_taken: 'Este endereço já está a ser usado.',
+  /** T-BE-32: faturação. */
+  invoice_has_payments: 'Esta fatura já tem pagamentos registados e não pode ser cancelada.',
+  invoice_cancelled: 'Esta fatura está cancelada; não se registam pagamentos nela.',
   csrf_invalid: 'O pedido não pôde ser validado. Atualize a página e tente novamente.',
 };
 

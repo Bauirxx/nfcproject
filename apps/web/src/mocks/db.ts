@@ -7,7 +7,9 @@ import type {
   CardStatus,
   CardUnitStatus,
   DomainStatus,
+  InvoiceStatus,
   LeadStatus,
+  PaymentMethod,
   Role,
   Service,
   ShareChannel,
@@ -76,6 +78,33 @@ export interface DbCard {
   history: DbCardHistoryEntry[];
   createdAt: string;
   updatedAt: string;
+}
+
+/** Fatura emitida a um cliente (T-BE-32). Valores em centavos inteiros. */
+export interface DbInvoice {
+  id: string;
+  companyId: string;
+  reference: string;
+  description: string;
+  amountCents: number;
+  currency: string;
+  status: InvoiceStatus;
+  dueDate: string | null;
+  issuedAt: string;
+  paidAt: string | null;
+  note: string | null;
+}
+
+/** Pagamento confirmado e registado pelo operador (T-BE-32). */
+export interface DbPayment {
+  id: string;
+  invoiceId: string;
+  companyId: string;
+  method: PaymentMethod;
+  reference: string | null;
+  amountCents: number;
+  paidAt: string;
+  note: string | null;
 }
 
 /** Domínio próprio de um cliente (T-BE-31). */
@@ -249,6 +278,8 @@ export interface MockDb {
   redirectDomains: DbRedirectDomain[];
   leads: DbLead[];
   customDomains: DbCustomDomain[];
+  invoices: DbInvoice[];
+  payments: DbPayment[];
   profiles: DbProfile[];
   shares: DbShare[];
   audit: DbAuditEntry[];

@@ -7,6 +7,8 @@ const dateTimeFormat = new Intl.DateTimeFormat(LOCALE, { dateStyle: 'medium', ti
 const civilDateFormat = new Intl.DateTimeFormat(LOCALE, { dateStyle: 'medium', timeZone: 'UTC' });
 const dayFormat = new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const numberFormat = new Intl.NumberFormat(LOCALE);
+// Dinheiro: o valor chega em centavos inteiros (T-BE-32) e só aqui se divide por 100, para mostrar.
+const moneyFormat = new Intl.NumberFormat(LOCALE, { style: 'currency', currency: 'MZN' });
 
 function parse(value: string): Date | null {
   const date = new Date(value);
@@ -37,6 +39,14 @@ export function formatDayShort(civilDate: string): string {
 
 export function formatNumber(value: number): string {
   return numberFormat.format(value);
+}
+
+/**
+ * Valor em centavos para texto, por exemplo «1 500,00 MTn». A divisão por 100 acontece **só aqui**: todo o
+ * resto da aplicação, do formulário à base de dados, trabalha com inteiros (ADR-0040).
+ */
+export function formatMoney(cents: number): string {
+  return moneyFormat.format(cents / 100);
 }
 
 /** Data civil local `AAAA-MM-DD` de um instante. */
