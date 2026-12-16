@@ -48,3 +48,13 @@ export function subscribeToasts(listener: () => void): () => void {
 export function getToasts(): readonly Toast[] {
   return toasts;
 }
+
+/**
+ * Limpa os avisos. Existe para os testes: o store é de módulo e, sem isto, um aviso de um teste sobrevivia
+ * ao seguinte durante os 6 s do desaparecimento automático — e um segundo aviso com o mesmo texto fazia os
+ * `findByText` falharem por encontrarem dois. Em produção ninguém chama isto.
+ */
+export function resetToasts(): void {
+  toasts = [];
+  emit();
+}

@@ -9,3 +9,4 @@ export * from './inventory';
 export * from './access';
 export * from './redirects';
 export * from './leads';
+export * from './domains';

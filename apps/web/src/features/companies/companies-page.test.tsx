@@ -163,6 +163,7 @@ describe('CompanyFormPage', () => {
     expect(analytics).toBeChecked();
     expect(screen.getByRole('checkbox', { name: /Perfis digitais/ })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: /Captação de contactos/ })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /Domínio próprio/ })).not.toBeChecked();
 
     await user.click(analytics);
     await user.click(screen.getByRole('checkbox', { name: /Personalização/ }));

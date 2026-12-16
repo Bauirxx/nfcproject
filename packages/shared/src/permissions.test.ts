@@ -64,6 +64,14 @@ describe('matriz de permissões', () => {
     // Os contactos são dados do cliente: o operador da plataforma não lhes acede (ADR-0036).
     expect(can(todos('platform_admin'), 'leads.view')).toBe(false);
   });
+
+  it('domínios próprios: quem manda no DNS é o cliente, e o operador vê para os ligar ao alojamento (T-BE-31)', () => {
+    expect(can(todos('company_admin'), 'domains.manage')).toBe(true);
+    expect(can(todos('platform_admin'), 'domains.manage')).toBe(true);
+    expect(can({ role: 'company_admin', services: [] }, 'domains.manage')).toBe(false);
+    expect(can(todos('company_editor'), 'domains.manage')).toBe(false);
+  });
+
   it('a lista de domínios de destino é da plataforma; quem gere cartões só a lê (T-BE-29)', () => {
     expect(can(todos('platform_admin'), 'redirects.manage')).toBe(true);
     expect(can(todos('company_admin'), 'redirects.manage')).toBe(false);

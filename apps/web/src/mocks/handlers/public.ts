@@ -7,7 +7,7 @@ import { isCardToken, isSlug } from '@nfc-business/shared/validators';
 import { buildVCard } from '@nfc-business/shared/vcard';
 import { nextId, type DbCard, type DbLead, type DbProfile, type MockDb } from '../db';
 import { activeCardOf, bumpCounter, isoNow, type Metric } from '../domain';
-import { fail, hitLimit, noContent, readBody, route } from './http';
+import { fail, hitLimit, json, noContent, readBody, route } from './http';
 
 /** Deduplicação dos eventos públicos (CLAUDE.md, regra 6). */
 const DEDUPE_WINDOW_MS = 30 * 60_000;
@@ -146,6 +146,17 @@ export const publicHandlers: HttpHandler[] = [
     db.leads.push(lead);
     bumpCounter(db, target.card.id, 'leads');
     return noContent();
+  }),
+
+  // Domínio próprio -> endereço do perfil (T-BE-31). Só domínios verificados de empresas ativas; o resto dá
+  // o mesmo 404 neutro.
+  route('get', '/api/public/hosts/:host', ({ db, param }) => {
+    const host = param('host').trim().toLowerCase();
+    const domain = db.customDomains.find((candidate) => candidate.hostname === host && candidate.status === 'verified');
+    const profile = domain ? db.profiles.find((candidate) => candidate.id === domain.profileId) : undefined;
+    const company = domain ? db.companies.find((candidate) => candidate.id === domain.companyId) : undefined;
+    if (!domain || !profile || company?.status !== 'active') fail(404, 'not_found');
+    return json({ slug: profile.slug });
   }),
 
   // Lista fechada de eventos. Responde sempre 204, exista ou não o cartão, para não revelar nada.

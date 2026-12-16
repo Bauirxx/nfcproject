@@ -4,6 +4,7 @@ import {
   publicLeadRequestSchema,
   type PublicCard,
   type PublicEventRequest,
+  type PublicHost,
   type PublicLeadRequest,
 } from '@nfc-business/shared/schemas';
 import type { Request, Response } from 'express';
@@ -89,6 +90,27 @@ export class PublicController {
     if (target) await this.cards.recordEvent(target, body.type, hashIp(this.ipSecret, clientIp(req)));
   }
 
+  /**
+   * Domínio próprio -> endereço do perfil (T-BE-31, ADR-0039). A página carregada na raiz de um domínio de
+   * cliente pergunta aqui que perfil mostrar. Devolve só o `slug`; qualquer domínio desconhecido, por
+   * verificar ou de organização inativa dá o mesmo 404 neutro das outras rotas públicas.
+   */
+  @Get('hosts/:host')
+  async host(
+    @Param('host') host: string,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<PublicHost> {
+    enforceRateLimit(this.pageLimiter, clientIp(req), res);
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    const slug = await this.cards.slugForHost(host);
+    if (slug === null) {
+      res.setHeader('Cache-Control', 'no-store');
+      throw new NotFoundException({ error: { code: 'not_found' } });
+    }
+    res.setHeader('Cache-Control', CACHE_CONTROL);
+    return { slug };
+  }
 
   /**
    * O visitante deixa o seu contacto (T-BE-30, ADR-0038). **Responde sempre 204**, como os eventos: exista ou

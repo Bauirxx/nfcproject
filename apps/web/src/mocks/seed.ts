@@ -403,6 +403,7 @@ export function createSeed(now: number): MockDb {
     redirectDomains: [],
     // Os contactos recebidos nascem da página pública, não da semente.
     leads: [],
+    customDomains: [],
     profiles,
     shares,
     audit,

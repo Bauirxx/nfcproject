@@ -8,6 +8,7 @@ import { authHandlers } from './auth';
 import { cardHandlers } from './cards';
 import { companyHandlers } from './companies';
 import { contactShareHandlers } from './contact-shares';
+import { domainHandlers } from './domains';
 import { failure } from './http';
 import { inventoryHandlers } from './inventory';
 import { leadHandlers } from './leads';
@@ -31,6 +32,7 @@ export const handlers: HttpHandler[] = [
   ...accessHandlers,
   ...redirectHandlers,
   ...leadHandlers,
+  ...domainHandlers,
   ...publicHandlers,
   http.all('/api/*', () => failure(404, 'not_found')),
 ];

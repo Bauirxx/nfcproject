@@ -68,6 +68,11 @@ echo '3. Correr tudo outra vez: as migrações têm de ser idempotentes'
 # As vistas públicas são deixadas cair antes da segunda passagem, pela dependente primeiro. Não é um remendo:
 # `create or replace view` **não pode retirar colunas**, e as vistas foram crescendo (a 0014 acrescentou
 # `mode` e `redirect_url`, a 0015 acrescentou `lead_form`). Reaplicar a 0001 por cima da vista atual falharia
+# — e é precisamente por isso que a regra é aplicar sempre por ordem crescente, desde a primeira: nesta
+# passagem a 0001 recria a vista antiga e as migrações seguintes voltam a pô-la na forma atual.
+psql "$URL" -v ON_ERROR_STOP=1 -q -c 'drop view if exists app.public_hosts' >/dev/null 2>&1 || true
+psql "$URL" -v ON_ERROR_STOP=1 -q -c 'drop view if exists app.public_cards' >/dev/null
+psql "$URL" -v ON_ERROR_STOP=1 -q -c 'drop view if exists app.public_profiles' >/dev/null
 for migration in "$MIGRATIONS"/*.sql; do
   run "$migration" >/dev/null 2>&1 || { echo "  FALHA na segunda passagem: $(basename "$migration")"; FAIL=$((FAIL + 1)); }
 done
@@ -858,15 +863,50 @@ check 'e os eventos antigos continuam lá' \
           where conrelid = 'app.analytics_events'::regclass and conname = 'analytics_events_type_check'")" 't'
 check 'lead.status_changed está na lista da auditoria' "$(acao_na_lista lead.status_changed)" 't'
 check 'e card.redirect_set, da 0014, continua lá' "$(acao_na_lista card.redirect_set)" 't'
+
 echo
+echo '18. Domínios próprios (migração 0016; T-BE-31)'
+run "$MIGRATIONS/0016_dominios_proprios.sql" >/dev/null
+check 'o serviço custom_domain não é contratado por omissão' \
+  "$(sql "select default_contracted from app.services where slug = 'custom_domain'")" 'f'
+psql "$URL" -v ON_ERROR_STOP=1 -q <<'SQL' >/dev/null
+delete from app.custom_domains where company_id = 'co_t_red';
+insert into app.custom_domains (company_id, profile_id, hostname)
   values ('co_t_red', 'p_t_lead', 'cartao.exemplo.co.mz');
 SQL
+# O nome é guardado tal e qual: quem normaliza é o contrato partilhado, e a base de dados recusa o resto.
 check 'um nome com maiúsculas é recusado pela base de dados' \
+  "$(psql "$URL" -q -c "insert into app.custom_domains (company_id, profile_id, hostname)
        values ('co_t_red', 'p_t_lead', 'Outro.Exemplo.CO.MZ')" 2>&1 |
+     grep -c 'custom_domains_hostname_check' || true)" '1'
+check 'nasce por verificar' \
+  "$(sql "select status from app.custom_domains where company_id = 'co_t_red'")" 'pending'
+check 'e com um segredo de verificação gerado pela base de dados' \
+  "$(sql "select length(verification) from app.custom_domains where company_id = 'co_t_red'")" '32'
+check 'o mesmo domínio não se regista duas vezes' \
+  "$(psql "$URL" -q -c "insert into app.custom_domains (company_id, profile_id, hostname)
        values ('co_t_red', 'p_t_lead', 'cartao.exemplo.co.mz')" 2>&1 | grep -ci 'duplicate key\|unique' || true)" '1'
+
+# 18.2 A vista pública dos domínios devolve só o endereço do perfil, e só de domínios verificados.
+check 'public_hosts expõe apenas o domínio e o endereço do perfil' \
+  "$(sql "select string_agg(column_name, ',' order by column_name) from information_schema.columns
+          where table_schema = 'app' and table_name = 'public_hosts'")" \
+  'hostname,slug'
+check 'um domínio por verificar não aparece na vista pública' \
+  "$(sql "select count(*)::text from app.public_hosts where hostname = 'cartao.exemplo.co.mz'")" '0'
+check 'depois de verificado, aparece' \
+  "$(sql "update app.custom_domains set status = 'verified', verified_at = now() where company_id = 'co_t_red';
+          select slug from app.public_hosts where hostname = 'cartao.exemplo.co.mz'")" 'perfil-lead'
+check 'e deixa de aparecer se a organização for desativada' \
+  "$(sql "update app.companies set status = 'inactive' where id = 'co_t_red';
+          select count(*)::text from app.public_hosts where hostname = 'cartao.exemplo.co.mz'")" '0'
+sql "update app.companies set status = 'active' where id = 'co_t_red'" >/dev/null
+check 'domain.verified está na lista da auditoria' "$(acao_na_lista domain.verified)" 't'
+echo
 check 'e lead.deleted, da 0015, continua lá' "$(acao_na_lista lead.deleted)" 't'
 check 'e access.granted, da 0013, também' "$(acao_na_lista access.granted)" 't'
 psql "$URL" -v ON_ERROR_STOP=1 -q <<'SQL' >/dev/null
+delete from app.custom_domains where company_id = 'co_t_red';
 delete from app.leads where company_id = 'co_t_red';
 delete from app.company_services where company_id = 'co_t_red';
 delete from app.profiles where id = 'p_t_lead';

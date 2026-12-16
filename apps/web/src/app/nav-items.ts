@@ -9,6 +9,7 @@ import {
   Inbox,
   KeyRound,
   LayoutDashboard,
+  Link2,
   Palette,
   ScrollText,
   Send,
@@ -42,6 +43,8 @@ export const navItems: readonly NavItem[] = [
   { to: '/painel/enviar-contacto', label: navTexts.items.contact, icon: Send, permission: 'contact.send' },
   // Aparece a quem tem o serviço `leads` contratado: a permissão já é papel ∩ serviços (ADR-0034).
   { to: '/painel/contactos-recebidos', label: navTexts.items.leads, icon: Inbox, permission: 'leads.view' },
+  // «Domínios» aparece aos dois lados: o cliente regista o seu, o operador vê todos (T-BE-31).
+  { to: '/painel/dominios', label: navTexts.items.domains, icon: Link2, permission: 'domains.manage' },
   { to: '/painel/temas', label: navTexts.items.themes, icon: Palette, permission: 'themes.manage' },
   { to: '/painel/estatisticas', label: navTexts.items.analytics, icon: ChartColumn, permission: 'analytics.view' },
   { to: '/painel/auditoria', label: navTexts.items.audit, icon: ScrollText, permission: 'audit.view' },

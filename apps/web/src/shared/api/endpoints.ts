@@ -65,6 +65,12 @@ export const endpoints = {
     grants: '/api/access-grants',
     revoke: (grantId: string) => `/api/access-grants/${id(grantId)}/revoke`,
   },
+  /** Domínios próprios (T-BE-31). */
+  domains: {
+    list: '/api/custom-domains',
+    one: (domainId: string) => `/api/custom-domains/${id(domainId)}`,
+    verify: (domainId: string) => `/api/custom-domains/${id(domainId)}/verify`,
+  },
   /** Contactos deixados no formulário público (T-BE-30). */
   leads: {
     list: '/api/leads',

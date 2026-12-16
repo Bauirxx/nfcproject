@@ -36,6 +36,7 @@ export const PERMISSIONS = [
   'leads.view',
   /** Marcar como lido/arquivado e apagar contactos recebidos (T-BE-30). */
   'leads.manage',
+  /** Registar, verificar e remover domínios próprios da organização (T-BE-31). */
   'domains.manage',
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
@@ -145,6 +146,7 @@ export const PERMISSION_SERVICE: Record<Permission, Service | null> = {
   // Depende do serviço contratado: sem `leads`, o formulário não aparece e não há nada para ver.
   'leads.view': 'leads',
   'leads.manage': 'leads',
+  // O domínio próprio é um serviço à parte: quem não o contratou não o regista.
   'domains.manage': 'custom_domain',
 };
 

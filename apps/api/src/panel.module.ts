@@ -8,6 +8,8 @@ import { CompaniesController } from './companies/companies.controller';
 import { ContactSendingService } from './contact-sending/contact-sending.service';
 import { ContactSharesController, UnsubscribeController } from './contact-sending/contact-shares.controller';
 import { DiagnosticsController } from './diagnostics/diagnostics.controller';
+import { CustomDomainsController } from './domains/custom-domains.controller';
+import { DnsService } from './domains/dns.service';
 import { CardAssignmentsController, InventoryController } from './inventory/inventory.controller';
 import { LeadsController } from './leads/leads.controller';
 import { PublicCardService } from './public/public-card.service';
@@ -29,6 +31,7 @@ import { UploadsService } from './uploads/uploads.service';
     CardsController,
     CompaniesController,
     ContactSharesController,
+    CustomDomainsController,
     DiagnosticsController,
     InventoryController,
     LeadsController,
@@ -40,6 +43,7 @@ import { UploadsService } from './uploads/uploads.service';
   ],
   providers: [
     AnalyticsService,
+    DnsService,
     ContactSendingService,
     ImageProcessorService,
     MembersService,

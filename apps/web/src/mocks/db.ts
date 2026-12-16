@@ -6,6 +6,7 @@ import type {
   CardMode,
   CardStatus,
   CardUnitStatus,
+  DomainStatus,
   LeadStatus,
   Role,
   Service,
@@ -75,6 +76,19 @@ export interface DbCard {
   history: DbCardHistoryEntry[];
   createdAt: string;
   updatedAt: string;
+}
+
+/** Domínio próprio de um cliente (T-BE-31). */
+export interface DbCustomDomain {
+  id: string;
+  companyId: string;
+  profileId: string;
+  hostname: string;
+  verification: string;
+  status: DomainStatus;
+  verifiedAt: string | null;
+  checkedAt: string | null;
+  createdAt: string;
 }
 
 /** Contacto deixado no formulário público (T-BE-30). */
@@ -234,6 +248,7 @@ export interface MockDb {
   accessGrants: DbAccessGrant[];
   redirectDomains: DbRedirectDomain[];
   leads: DbLead[];
+  customDomains: DbCustomDomain[];
   profiles: DbProfile[];
   shares: DbShare[];
   audit: DbAuditEntry[];

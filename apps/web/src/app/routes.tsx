@@ -12,6 +12,7 @@ import { CardsPage } from '@/features/cards/cards-page';
 import { CompaniesPage } from '@/features/companies/companies-page';
 import { CompanyFormPage } from '@/features/companies/company-form-page';
 import { DashboardPage } from '@/features/dashboard/dashboard-page';
+import { DomainsPage } from '@/features/domains/domains-page';
 import { InventoryPage } from '@/features/inventory/inventory-page';
 import { LeadsPage } from '@/features/leads/leads-page';
 import { StatsPage } from '@/features/analytics/stats-page';
@@ -78,6 +79,10 @@ export const routes: RouteObject[] = [
               {
                 element: <RequirePermission permission="inventory.manage" />,
                 children: [{ path: 'inventario', element: <InventoryPage /> }],
+              },
+              {
+                element: <RequirePermission permission="domains.manage" />,
+                children: [{ path: 'dominios', element: <DomainsPage /> }],
               },
               {
                 element: <RequirePermission permission="leads.view" />,

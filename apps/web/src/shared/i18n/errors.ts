@@ -47,6 +47,9 @@ const byCode: Record<string, string> = {
   redirect_domain_not_allowed:
     'Este endereço não está na lista de domínios permitidos. Peça ao operador da plataforma para o acrescentar.',
   redirect_loop: 'O cartão não pode redirecionar para a própria plataforma.',
+  /** T-BE-31: domínio próprio. */
+  domain_not_allowed: 'Este endereço não pode ser usado como domínio próprio.',
+  domain_taken: 'Este endereço já está a ser usado.',
   csrf_invalid: 'O pedido não pôde ser validado. Atualize a página e tente novamente.',
 };
 

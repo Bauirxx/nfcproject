@@ -1092,6 +1092,56 @@ try {
   igual((await editor.pedir('/api/leads')).dados?.items?.length, 0, 'e aí sim o contacto desaparece');
   igual((await plataforma.pedir('/api/audit?action=lead.deleted&pageSize=5')).dados?.items?.[0]?.action, 'lead.deleted',
     'com registo na auditoria (regra 11)');
+
+  // ------------------------------------------------------------------------------------------------
+  secao('15. Domínio próprio (T-BE-31)');
+
+  igual((await regresso.pedir('/api/custom-domains')).status, 403, 'sem o serviço contratado não há domínios próprios');
+  igual((await plataforma.pedir(`/api/companies/${empresaB}`, {
+    metodo: 'PATCH',
+    corpo: { services: ['profiles', 'cards', 'contact_sharing', 'analytics', 'themes', 'custom_domain'] },
+  })).status, 200, 'o operador contrata o domínio próprio');
+  igual((await regresso.pedir('/api/custom-domains')).status, 200, 'e o cliente passa a poder registar o seu');
+
+  // O domínio é da organização e serve um perfil dela.
+  const perfilDoDominio = await regresso.pedir('/api/profiles', { metodo: 'POST', corpo: { displayName: `Perfil B ${SUFIXO}` } });
+  igual(perfilDoDominio.status, 201, 'o cliente cria um perfil para o domínio servir');
+  const HOST_PROPRIO = `cartao-${SUFIXO}.exemplo.test`;
+  // O domínio da própria plataforma não se aluga: senão a raiz do painel passava a servir um perfil.
+  igual((await regresso.pedir('/api/custom-domains', {
+    metodo: 'POST',
+    corpo: { hostname: new URL(BASE).hostname, profileId: perfilDoDominio.dados?.id },
+  })).status, 404, 'o domínio da própria plataforma é recusado');
+  const registado = await regresso.pedir('/api/custom-domains', {
+    metodo: 'POST',
+    corpo: { hostname: HOST_PROPRIO, profileId: perfilDoDominio.dados?.id },
+  });
+  igual(registado.status, 201, 'o cliente regista o seu domínio');
+  igual(registado.dados?.status, 'pending', 'que nasce por verificar');
+  certo((registado.dados?.verification ?? '').length >= 16, 'com o segredo do registo TXT, que é ele que publica');
+  igual((await regresso.pedir('/api/custom-domains', {
+    metodo: 'POST',
+    corpo: { hostname: HOST_PROPRIO, profileId: perfilDoDominio.dados?.id },
+  })).status, 409, 'e o mesmo domínio não se regista duas vezes');
+
+  // Sem o registo TXT no DNS, a verificação falha — e isso é informação, não um erro.
+  const verificacao = await regresso.pedir(`/api/custom-domains/${registado.dados?.id}/verify`, { metodo: 'POST' });
+  igual(verificacao.status, 200, 'a verificação responde mesmo quando não encontra o registo');
+  igual(verificacao.dados?.status, 'failed', 'dizendo que ainda não está lá');
+  certo(typeof verificacao.dados?.checkedAt === 'string', 'e guardando quando foi tentada');
+
+  // A rota pública só resolve domínios verificados, e devolve o endereço do perfil e nada mais.
+  const hostPublico = await publico(`/api/public/hosts/${HOST_PROPRIO}`);
+  igual(hostPublico.status, 404, 'um domínio por verificar não resolve na rota pública');
+  igual((await publico(`/api/public/hosts/${new URL(BASE).hostname}`)).status, 404,
+    'e o domínio da plataforma também não: o painel não é o perfil de ninguém');
+
+  igual((await regresso.pedir(`/api/custom-domains/${registado.dados?.id}`, { metodo: 'DELETE' })).status, 200,
+    'o cliente remove o domínio');
+  igual((await publico(`/api/public/cards/${tokenAtivo}`)).status, 200,
+    'e os cartões continuam a responder no endereço gravado no chip');
+  igual((await plataforma.pedir('/api/audit?action=domain.added&pageSize=5')).dados?.items?.[0]?.action, 'domain.added',
+    'o registo do domínio fica na auditoria');
 } catch (erro) {
   if (erro instanceof LimiteAtingido) {
     await limpar();
