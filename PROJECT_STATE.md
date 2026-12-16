@@ -119,6 +119,25 @@ Fase 5 (antes de gravar os chips definitivos):
 
 ## Problemas conhecidos e pontos por confirmar
 
+- **AVARIA ABERTA EM PRODUÇÃO, encontrada a 2026-12-16 logo depois do push: a página pública responde 500 a
+  todos os cartões.** `GET https://nfcproject-im6b.onrender.com/api/public/cards/<token>` (token com o
+  formato certo) devolve `{"error":{"code":"internal_error"}}`, e o `/contact.vcf` também. **Causa: o Render
+  tinha o deploy automático ligado e o push de hoje levou para produção o código das T-BE-24 a T-BE-32 sem
+  nenhuma das migrações 0010 a 0017.** O código lê colunas que a vista `app.public_cards` em produção ainda
+  não tem (`mode` e `redirect_url` da 0014, os campos do formulário da 0015), a consulta rebenta e o
+  tratamento de erros devolve 500 — como deve, sem expor nada. Confirmado também que o código novo lá está:
+  `GET /api/public/hosts/:host` responde 500 em vez de 404 (a rota existe, a tabela `app.custom_domains`
+  não), enquanto uma rota inventada dá 404 e o `/api/health` dá 200.
+  **Impacto:** todos os cartões em circulação, lidos por NFC ou QR, mostram erro. É o núcleo do produto.
+  **Correção:** aplicar `supabase/aplicar-pendentes.sql` inteiro no SQL Editor do Supabase — é não
+  destrutivo, idempotente e contém as migrações 0001 e 0005 a 0017 pela ordem certa. Não é preciso reverter
+  o deploy: o código é mais novo do que o esquema, e aplicar o esquema alinha os dois. **Alternativa mais
+  rápida se quiser a página de pé antes de mexer na base de dados:** reverter para o deploy anterior no
+  painel do Render (Deploys → o anterior → Redeploy). As duas resolvem; aplicar as migrações é o caminho
+  para a frente e é preciso de qualquer forma.
+  **O que isto ensinou:** o item «confirmar o Auto-Deploy a Off no Render» estava na lista de pendências do
+  dono como uma arrumação, e não era — era o que impedia exatamente isto. O `render.yaml` sozinho não chega.
+
 - **DEFEITO COM CORREÇÃO ESCRITA, À ESPERA DE MEDIÇÃO EM PRODUÇÃO (T-BE-22), encontrado a 2026-12-10 na primeira verificação de produção depois do deploy: os limites por IP não valem por cliente.** Pelo caminho do frontend, 250 pedidos à página pública em 13 segundos passam **todos**, sem um único 429; direto à API passam 224 antes de o limite engatar, ou seja cerca de 4 cestos de 60. O código está correto — o teste unitário do limite passa e o stack local em Docker devolve 429 — e o limitador funciona; o que está errado é a **chave**. O `clientIp(req)` devolve o IP de um proxy e não o do cliente, porque o `trust proxy` (`TRUST_PROXY_HOPS`) não corresponde à cadeia real. Afeta a regra 4, a metade por IP da regra 1 (a metade por email, que protege uma conta concreta, continua a funcionar) e a fiabilidade da deduplicação da regra 6. O ADR-0025 já aceitava isto no acesso direto ao Render; **pelo Vercel não está coberto e é o caminho dos utilizadores reais**. **Resolvido no código pelo ADR-0032**, que trocou a pergunta: em vez de escolher um número de saltos, mede-se o que a infraestrutura entrega. A razão é que a avaria é silenciosa (nada falha, os limites respondem 200 e passam a contar por proxy) e o erro tem dois sentidos opostos — um salto a menos torna o limite global, um salto a mais deixa o cliente escolher o seu IP, o que é pior. Falta só a medição em produção, que é do dono. Detalhe e critérios na T-BE-22 de `docs/requirements.md`.
 - **DEFEITO CORRIGIDO E VERIFICADO (T-BE-23), encontrado a 2026-12-10 ao tentar validar a T-BE-22 no stack local: nenhuma conta criada pelos scripts do stack local conseguia iniciar sessão.** O `docker-verificar.sh` falhava no primeiro login. Causa: `scripts/docker/criar-administrador.mjs` e `scripts/docker/verificar.mjs` criavam a conta só na rota de administração do Supabase Auth, com o papel no `app_metadata`; desde a migração 0007 (fase B do ADR-0027) o papel da sessão sai de `app.users`, e a migração 0006 é um preenchimento **único**, não um gatilho. Sem linha no espelho, o `SessionService` recusa a sessão e o login devolve 401 genérico. O stack local estava inutilizável desde essa migração, e nada o apanhava: o `pnpm test` não tem Auth e os testes de integração não têm GoTrue. O caminho normal da aplicação (convite por `MembersService.invite`) escreve o espelho e sempre esteve correto. Corrigido com `scripts/docker/espelho.mjs`, usado pelos dois scripts — e também no ramo da conta já existente, para destrancar uma conta que tenha ficado sem espelho. **Por confirmar em produção:** a conta atual foi espelhada pela 0006, mas uma conta nova criada por este caminho ficaria trancada.
 - **Neste Mac o hook de pre-commit do gitleaks NÃO está ativo** (`core.hooksPath` não está definido) e o gitleaks não está no PATH — só existe em contentor. Confirmado a 2026-12-10: os commits locais não são verificados, e a rede de segurança é o CI. Ativá-lo sem instalar o gitleaks seria pior do que não o ter, porque o hook recusa o commit quando não encontra o binário (ADR-0020). A nota «neste PC o hook está ativo» nas sessões anteriores refere-se à máquina antiga. Para ativar: instalar o gitleaks 8.30.1 verificando o checksum e correr `git config core.hooksPath scripts/hooks` (`docs/ci.md`, secção 2).
@@ -619,26 +638,30 @@ já não era verdade (dizia que a resolução do domínio ficava em `sessionStor
    Apanhou duas defesas desligadas em silêncio e uma afirmação frouxa; ver «Estado exato».
 2. ~~Push dos commits locais~~ — **feito a 2026-12-16** (16 commits, `a20700e..6baecaf`). O pull request
    continua a ser do dono: o `gh` não está instalado neste Mac.
-3. **Iniciar sessão em produção e confirmar que entra.** Continua a ser a pendência mais importante: é o
+3. **PRIMEIRO DE TODOS, e é urgente: aplicar `supabase/aplicar-pendentes.sql` em produção.** A página
+   pública está a responder 500 a todos os cartões desde o push de hoje — o Render auto-deployou código que
+   precisa das migrações 0010 a 0017 e elas não estão aplicadas. Detalhe em «Problemas conhecidos». Isto
+   passou à frente dos pontos 4 e 5, que eram a ordem planeada; o ponto 5 **é** esta ação, agora em cima.
+4. **Iniciar sessão em produção e confirmar que entra.** Continua a ser a pendência mais importante: é o
    risco da fase B do ADR-0027. **Se não entrar:** reverter o deploy no Render; as migrações não precisam
    de ser desfeitas.
-4. **Medir a cadeia de proxies e fechar a T-BE-22** — `GET /api/diagnostics/forwarding` com sessão de
+5. **Medir a cadeia de proxies e fechar a T-BE-22** — `GET /api/diagnostics/forwarding` com sessão de
    `platform_admin`, usar o `recommendedHops` como `TRUST_PROXY_HOPS` no painel do Render **e** no
    `render.yaml`, redeployar, e fechar com `bash scripts/check-production.sh --rate-limits`.
-5. **Aplicar as migrações 0010 a 0017 em produção** (`supabase/aplicar-pendentes.sql` inteiro, que já as
-   inclui todas, é o caminho recomendado). **As regras de ordem:** aplicar uma migração anterior depois de
+6. **As regras de ordem das migrações**, que valem para o ponto 3 e para qualquer migração futura: aplicar uma migração anterior depois de
    uma posterior tira as ações da posterior da lista fechada do `audit_logs` e pode reverter as vistas
    públicas; a **0011 tem de estar aplicada antes do deploy do código da T-BE-25**; e cada uma das 0012 a
    0017 antes do deploy do código da tarefa correspondente — sem as tabelas, os endpoints novos respondem
-   com erro. A 0013 é a única que muda comportamento ao ser aplicada. As 0015 e 0016 criam serviços **não
+   com erro. **Esta última regra foi violada hoje**, e o resultado está em «Problemas conhecidos»: a página
+   pública inteira a responder 500. A 0013 é a única que muda comportamento ao ser aplicada. As 0015 e 0016 criam serviços **não
    contratados**: depois de aplicadas, nenhum cliente ganha nada até o operador contratar o serviço no
    formulário do cliente.
-6. **Acrescentar cada domínio próprio ao projeto do alojamento** (Vercel ou Cloudflare Pages) e emitir o
+7. **Acrescentar cada domínio próprio ao projeto do alojamento** (Vercel ou Cloudflare Pages) e emitir o
    certificado, à medida que forem registados. A plataforma não pode fazer este passo sozinha; está
    documentado no `docs/deploy.md`.
-7. **Confirmar o interruptor do deploy automático no painel do Render** (Settings → Build & Deploy →
+8. **Confirmar o interruptor do deploy automático no painel do Render** (Settings → Build & Deploy →
    Auto-Deploy → Off), porque a alteração ao `render.yaml` pode ser inerte.
-8. Resto das pendências do dono, inalteradas: cópia de segurança fora do Mac e primeiro teste de restauro
+9. Resto das pendências do dono, inalteradas: cópia de segurança fora do Mac e primeiro teste de restauro
    (critério 3 da T-BE-09), contactos e simulação do plano de incidentes (T-BE-10), proteger o `main` no
    GitHub, alertas do Dependabot, «After CI Checks Pass» no Render, e os modelos de email e Redirect URLs
    no Supabase Auth.
