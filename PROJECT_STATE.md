@@ -553,9 +553,13 @@ reprogramar cartões em circulação. É ela que explica as duas decisões mais 
   botão. E **uma fatura por pagar não corta serviço nenhum**: quem lê um cartão não tem contrato com a
   plataforma, e o chip está gravado.
 
-**Estado exato.** `main` em `10dc389`, com **12 commits por fazer push** (os 9 de sessões anteriores, os 2
-das T-BE-26/27 e o da T-BE-28), e o trabalho destas quatro tarefas **por commitar** — quatro commits novos,
-um por tarefa. Testes: **923 unitários**, 185 no `test-migrations.sh` sobre **17 migrações**, typecheck e
+**Estado exato.** `main` em `6baecaf`, **com push feito**: os 12 commits que estavam por empurrar mais os
+quatro desta série, um por tarefa (`aeadbd4` T-BE-29, `fd09397` T-BE-30, `078f9c4` T-BE-31, `6baecaf`
+T-BE-32). A série foi construída em quatro estados verificados um a um — typecheck, lint e testes em cada um
+(832, 861, 888 e 923 testes) —, e a árvore do último commit é bit a bit igual ao trabalho verificado.
+Como as quatro tarefas tocam os mesmos ficheiros transversais (permissões, constantes, `endpoints.ts`, menu,
+base de dados simulada, scripts), a divisão obrigou a separar esses ficheiros linha a linha; a documentação
+que descreve as quatro em conjunto está toda no último commit, e isso está dito no corpo do primeiro. Testes: **923 unitários**, 185 no `test-migrations.sh` sobre **17 migrações**, typecheck e
 lint limpos. **O verificador funcional do stack (`docker-verificar.sh`) não correu**: o Docker não estava a
 correr neste Mac. As quatro secções novas (13 a 16) estão escritas e com a sintaxe verificada
 (`node --check`), mas **nunca foram executadas** — é a primeira coisa a fazer quando houver Docker.
@@ -594,8 +598,8 @@ já não era verdade (dizia que a resolução do domínio ficava em `sessionStor
 1. **Correr o verificador funcional com o Docker a correr**: `bash scripts/docker-local.sh --recriar` (é
    preciso o `--recriar` por causa das quatro migrações novas) e depois `bash scripts/docker-verificar.sh`.
    As secções 13 a 16 do `scripts/docker/verificar.mjs` nunca foram executadas.
-2. **Push dos commits locais** (12 feitos, mais os quatro destas tarefas). Push e pull request são do dono;
-   o `gh` não está instalado neste Mac.
+2. ~~Push dos commits locais~~ — **feito a 2026-12-16** (16 commits, `a20700e..6baecaf`). O pull request
+   continua a ser do dono: o `gh` não está instalado neste Mac.
 3. **Iniciar sessão em produção e confirmar que entra.** Continua a ser a pendência mais importante: é o
    risco da fase B do ADR-0027. **Se não entrar:** reverter o deploy no Render; as migrações não precisam
    de ser desfeitas.
