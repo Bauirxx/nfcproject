@@ -269,8 +269,17 @@ verificar 'o contexto de operador lê as faturas (dados de operação)' 'sim' \
   "$(como_operador 'select count(*) from app.invoices;' | sed -n '2p' | tr -d '[:space:]' | sed 's/^0$/nao/;s/^[1-9].*/sim/')"
 verificar 'e a organização não escreve nas suas próprias faturas' 'recusado' \
   "$(foi_recusado "$(como_backend_na_empresa "$EMPRESA" "insert into app.invoices (company_id, reference, description, amount_cents) values ('$EMPRESA', 'FT-RLS-0001', 'Fatura inventada pelo cliente', 100);")")"
+# A fatura tem de ser DESTA organização e tem de estar visível ao cliente, senão o `insert ... select`
+# insere zero linhas, nenhuma política é violada e a verificação passava por engano — foi o que aconteceu
+# na primeira execução desta secção, a 2026-12-16.
+como_postgres "insert into app.invoices (id, company_id, reference, description, amount_cents)
+  values ('inv_rlscheck', '$EMPRESA', 'FT-RLS-0000', 'Fatura so para provar a RLS', 1000)
+  on conflict (id) do nothing" >/dev/null
+verificar 'o cliente vê a fatura que lhe foi emitida' 'sim' \
+  "$(como_backend_na_empresa "$EMPRESA" "select count(*) from app.invoices where id = 'inv_rlscheck';" | sed -n '2p' | tr -d '[:space:]' | sed 's/^0$/nao/;s/^[1-9].*/sim/')"
 verificar 'nem regista pagamentos a si própria' 'recusado' \
-  "$(foi_recusado "$(como_backend_na_empresa "$EMPRESA" "insert into app.payments (invoice_id, company_id, method, amount_cents) select id, company_id, 'cash', 100 from app.invoices limit 1;")")"
+  "$(foi_recusado "$(como_backend_na_empresa "$EMPRESA" "insert into app.payments (invoice_id, company_id, method, amount_cents) select id, company_id, 'cash', 100 from app.invoices where id = 'inv_rlscheck';")")"
+como_postgres "delete from app.payments where invoice_id = 'inv_rlscheck'; delete from app.invoices where id = 'inv_rlscheck'" >/dev/null
 
 verificar 'nenhuma password nem token nos audit_logs' 'nao' \
   "$(como_postgres "select count(*) > 0 from app.audit_logs where (to_jsonb(app.audit_logs.*)::text ~* '(password|secret|bearer |eyJ)')" | tail -1 | tr -d '[:space:]' | sed 's/^t$/sim/;s/^f$/nao/')"

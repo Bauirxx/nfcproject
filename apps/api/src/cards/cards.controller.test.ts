@@ -81,4 +81,13 @@ describe('sameHost', () => {
     expect(sameHost('https://cartoes.exemplo.test', null)).toBe(false);
     expect(sameHost('javascript:alert(1)', 'https://cartoes.exemplo.test')).toBe(false);
   });
+
+  it('a origem da plataforma conta mesmo quando é http, que é como corre em local', () => {
+    // Encontrado pela verificação contra o stack: lida com `parseHttpsUrl`, a origem `http://127.0.0.1:8080`
+    // dava `null` e a recusa do ciclo ficava desligada sem ninguém dar por isso. O DESTINO continua a ter
+    // de ser https; o que se lê sem exigir esquema é só a origem que nós configurámos.
+    expect(sameHost('https://127.0.0.1/loja', 'http://127.0.0.1:8080')).toBe(true);
+    expect(sameHost('https://cartoes.exemplo.test', 'http://cartoes.exemplo.test:8080')).toBe(true);
+    expect(sameHost('http://127.0.0.1:8080/loja', 'http://127.0.0.1:8080')).toBe(false);
+  });
 });

@@ -44,7 +44,7 @@ Logs: `docker compose --env-file .docker/env logs -f api`.
 scripts/docker-verificar.sh
 ```
 
-**As verificações funcionais** (247 afirmações escritas, algumas dentro de ciclos) contra o stack de pé, que é a única forma de provar coisas que exigem a
+**As verificações funcionais** (251 afirmações escritas, algumas dentro de ciclos; 288 à execução, com as da base de dados) contra o stack de pé, que é a única forma de provar coisas que exigem a
 plataforma inteira (o `pnpm test` não tem servidor; os testes de integração têm PostgreSQL mas não têm
 Auth):
 
@@ -80,10 +80,15 @@ limpeza desliga o gatilho dentro de uma transação, apaga só os registos das e
 apaga-as, volta a ligá-lo e **confirma que ficou ligado**. Ficam os registos de auditoria sem empresa: o
 histórico não se apaga por desporto.
 
-**As secções 13 a 16 (T-BE-29 a T-BE-32) ainda não correram:** foram escritas a 2026-12-16, com a sintaxe
-verificada por `node --check`, mas nesse dia o Docker não estava disponível na máquina. Ao correr o
-verificador pela primeira vez depois disso, use `scripts/docker-local.sh --recriar` — são precisas as
-migrações 0014 a 0017.
+**As secções 13 a 16 (T-BE-29 a T-BE-32) correram pela primeira vez a 2026-12-16** e **valeram a pena**:
+encontraram três coisas que nenhum teste unitário podia encontrar. Duas defesas da plataforma estavam
+desligadas em silêncio — `sameHost` (o cartão que aponta para nós) e `ownHost` (o nosso domínio registado
+como domínio de cliente) liam `PUBLIC_APP_URL` com `parseHttpsUrl`, que devolve `null` quando a origem é
+`http`, como é em local; passaram a usar `hostnameOf`. E uma afirmação de RLS passava sem provar nada: o
+`insert into app.payments ... select from app.invoices` corria no contexto do cliente, que não via fatura
+nenhuma, e inserir zero linhas não viola política nenhuma. Depois das três correções: **288 OK, 0 falhas**.
+
+Se vier de uma versão anterior às migrações 0014 a 0017, use `scripts/docker-local.sh --recriar`.
 
 **Reinicia o backend antes de começar**, de propósito: os limites de tentativas são contadores em memória
 (regra 1: 5 logins por minuto por IP) e a verificação faz 5 logins. Sem o reinício, duas execuções no

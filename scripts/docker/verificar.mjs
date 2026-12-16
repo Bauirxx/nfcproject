@@ -983,12 +983,20 @@ try {
   });
   igual(destinoForaDaLista.status, 409, 'um destino fora da lista aprovada é recusado');
   igual(destinoForaDaLista.dados?.error?.code, 'redirect_domain_not_allowed', 'com um código que diz porquê');
-  igual(
-    (await editor.pedir(`/api/cards/${paraEventos.dados?.id}/redirect`, { metodo: 'POST', corpo: { url: `${BASE}/loja` } }))
-      .status,
-    409,
-    'e a própria plataforma também: um cartão não aponta para si mesmo',
-  );
+  // O cartão não aponta para si mesmo. Em local a origem é `http://127.0.0.1:8080`, e um destino `http`
+  // morre logo na forma (422) sem chegar à regra do ciclo — por isso aprova-se o host da plataforma como
+  // destino e tenta-se um endereço https nele, que é a única maneira de pôr a regra à prova.
+  const HOST_DA_PLATAFORMA = new URL(BASE).hostname;
+  igual((await plataforma.pedir('/api/redirect-domains', {
+    metodo: 'POST',
+    corpo: { domain: HOST_DA_PLATAFORMA, note: 'Só para provar que o ciclo é recusado.' },
+  })).status, 201, 'o operador aprova (de propósito) o host da própria plataforma como destino');
+  const ciclo = await editor.pedir(`/api/cards/${paraEventos.dados?.id}/redirect`, {
+    metodo: 'POST',
+    corpo: { url: `https://${HOST_DA_PLATAFORMA}/loja` },
+  });
+  igual(ciclo.status, 409, 'e a própria plataforma também: um cartão não aponta para si mesmo');
+  igual(ciclo.dados?.error?.code, 'redirect_loop', 'com o código do ciclo, não o da lista');
   const comDestino = await editor.pedir(`/api/cards/${paraEventos.dados?.id}/redirect`, {
     metodo: 'POST',
     corpo: { url: `https://${DOMINIO_DESTINO}/loja` },
@@ -1107,11 +1115,15 @@ try {
   const perfilDoDominio = await regresso.pedir('/api/profiles', { metodo: 'POST', corpo: { displayName: `Perfil B ${SUFIXO}` } });
   igual(perfilDoDominio.status, 201, 'o cliente cria um perfil para o domínio servir');
   const HOST_PROPRIO = `cartao-${SUFIXO}.exemplo.test`;
-  // O domínio da própria plataforma não se aluga: senão a raiz do painel passava a servir um perfil.
-  igual((await regresso.pedir('/api/custom-domains', {
+  // O domínio da própria plataforma não se aluga: senão a raiz do painel passava a servir um perfil. Esta
+  // recusa já esteve desligada em local sem ninguém dar por isso, porque o host era lido com `parseHttpsUrl`
+  // e a origem local é `http`.
+  const proprioHost = await regresso.pedir('/api/custom-domains', {
     metodo: 'POST',
     corpo: { hostname: new URL(BASE).hostname, profileId: perfilDoDominio.dados?.id },
-  })).status, 404, 'o domínio da própria plataforma é recusado');
+  });
+  igual(proprioHost.status, 404, 'o domínio da própria plataforma é recusado');
+  igual(proprioHost.dados?.error?.code, 'domain_not_allowed', 'e diz porquê, sem revelar mais nada');
   const registado = await regresso.pedir('/api/custom-domains', {
     metodo: 'POST',
     corpo: { hostname: HOST_PROPRIO, profileId: perfilDoDominio.dados?.id },

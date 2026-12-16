@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   containsHtml,
   containsLink,
+  hostnameOf,
   isAllowedRedirectUrl,
   isAllowedSocialUrl,
   isCardToken,
@@ -237,5 +238,22 @@ describe('isAllowedRedirectUrl', () => {
   it('com a lista vazia não há destino permitido', () => {
     expect(isAllowedRedirectUrl('https://exemplo.co.mz', [])).toBe(false);
     expect(isAllowedRedirectUrl('https://exemplo.co.mz', ['', '  '])).toBe(false);
+  });
+});
+
+describe('hostnameOf', () => {
+  it('lê o host de uma origem, seja qual for o esquema ou a porta', () => {
+    expect(hostnameOf('https://cartoes.exemplo.test')).toBe('cartoes.exemplo.test');
+    expect(hostnameOf('http://127.0.0.1:8080')).toBe('127.0.0.1');
+    expect(hostnameOf('https://CARTOES.exemplo.test/loja')).toBe('cartoes.exemplo.test');
+  });
+
+  it('devolve null ao que não é um endereço', () => {
+    // Serve só para ler a origem que nós configurámos; não valida destinos de ninguém.
+    expect(hostnameOf(null)).toBeNull();
+    expect(hostnameOf(undefined)).toBeNull();
+    expect(hostnameOf('')).toBeNull();
+    expect(hostnameOf('cartoes.exemplo.test')).toBeNull();
+    expect(hostnameOf(`https://${'a'.repeat(3000)}.test`)).toBeNull();
   });
 });

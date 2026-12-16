@@ -499,9 +499,9 @@ Verificado a 2026-12-10; as linhas que não dizem a data são de verificações 
 repetidas desde então (o gitleaks em contentor e os e2e).
 - `pnpm typecheck`: sem erros (2026-12-16, 3 pacotes).
 - `pnpm lint`: sem erros nem avisos (2026-12-16). **É na raiz**, não `pnpm -r lint`: o `packages/shared` não tem esse script e o recursivo falha logo ali.
-- `pnpm -r test`: **923 testes a passar** (163 em `packages/shared`, 462 em `apps/web`, 298 em `apps/api`; mais 46 de integração ignorados sem `DB_INTEGRATION=1`). Verificado a 2026-12-16. Os 130 mais recentes são das T-BE-29 a T-BE-32: 10 do `sameHost` e do modo do cartão no contrato, 4 do ecrã intermédio do redirecionamento e 4 do destino na página do cartão (T-BE-29); 11 do contrato do formulário público, 5 do controlador, 5 do formulário e 6 da página dos contactos recebidos (T-BE-30); 8 do contrato, 12 do controlador e do serviço de DNS — com o `node:dns` substituído — e 7 da página dos domínios (T-BE-31); 12 dos conversores da faturação (incluindo o `bigint` que o driver entrega como texto), 12 do contrato e 8 da página de faturação (T-BE-32); mais 20 de permissões e validadores partilhados. Três fixtures tiveram de crescer com os contratos (o cartão com `mode`, a resposta pública com `leadForm`, as estatísticas com `leads`) e o `src/test/setup.ts` passou a limpar o store de avisos entre testes — sem isso, um aviso de um teste aparecia no seguinte e os `findByText` encontravam dois. Antes deles, 2 da T-BE-28 (os endereços antigos de `/painel/empresas` a reencaminharem). Antes deles, 62 das T-BE-26 e T-BE-27, 24 da T-BE-25, 10 da T-BE-24 e 19 do módulo `diagnostics`.
+- `pnpm -r test`: **926 testes a passar** (165 em `packages/shared`, 462 em `apps/web`, 299 em `apps/api`; mais 46 de integração ignorados sem `DB_INTEGRATION=1`). Verificado a 2026-12-16, depois da verificação contra o stack. Os 3 mais recentes são do `hostnameOf` e da origem `http` no `sameHost` — ver a linha do `docker-verificar.sh`. Os 130 anteriores são das T-BE-29 a T-BE-32: 10 do `sameHost` e do modo do cartão no contrato, 4 do ecrã intermédio do redirecionamento e 4 do destino na página do cartão (T-BE-29); 11 do contrato do formulário público, 5 do controlador, 5 do formulário e 6 da página dos contactos recebidos (T-BE-30); 8 do contrato, 12 do controlador e do serviço de DNS — com o `node:dns` substituído — e 7 da página dos domínios (T-BE-31); 12 dos conversores da faturação (incluindo o `bigint` que o driver entrega como texto), 12 do contrato e 8 da página de faturação (T-BE-32); mais 20 de permissões e validadores partilhados. Três fixtures tiveram de crescer com os contratos (o cartão com `mode`, a resposta pública com `leadForm`, as estatísticas com `leads`) e o `src/test/setup.ts` passou a limpar o store de avisos entre testes — sem isso, um aviso de um teste aparecia no seguinte e os `findByText` encontravam dois. Antes deles, 2 da T-BE-28 (os endereços antigos de `/painel/empresas` a reencaminharem). Antes deles, 62 das T-BE-26 e T-BE-27, 24 da T-BE-25, 10 da T-BE-24 e 19 do módulo `diagnostics`.
 - `scripts/test-migrations.sh`: **185 verificações a passar** contra um cluster PostgreSQL 17 temporário (2026-12-16; eram 130 antes das T-BE-29 a T-BE-32). As quatro secções novas (16 a 19) somam 49: o cartão antigo em modo perfil com o token intacto, o estado incoerente recusado pela base de dados, o formulário público ligado só com o serviço contratado, a vista dos domínios a esconder o que não está verificado, a moeda fixa e o cliente com faturas que não se apaga. A secção 3 (idempotência) passou a largar as vistas públicas antes da segunda passagem: `create or replace view` **não pode retirar colunas**, e as vistas cresceram com a 0014 e a 0015 — é a mesma «armadilha da ordem» da lista de ações do `audit_logs`.
-- `scripts/docker-local.sh`: **11 verificações a passar** e o stack completo de pé (2026-12-10). `scripts/docker-verificar.sh`: **171 verificações funcionais a passar, mais 24 pela base de dados** (2026-12-15; eram 127 mais cedo no mesmo dia, 108 a 2026-12-14 e 97 a 2026-12-10). **Estava a falhar no primeiro login desde a migração 0007** e ninguém o sabia — ver T-BE-23; voltou a correr de ponta a ponta depois da correção. Inclui 4 verificações novas do `GET /api/diagnostics/forwarding`: 403 ao `company_editor`, 200 ao `platform_admin`, a cadeia devolvida sem filtragem, e uma cadeia forjada que não é tomada como IP do cliente.
+- `scripts/docker-local.sh`: **11 verificações a passar** e o stack completo de pé (2026-12-10). `scripts/docker-verificar.sh`: **288 afirmações a passar, 0 falhas** contra o stack recriado com as 17 migrações (2026-12-16; 251 funcionais escritas mais 31 pela base de dados, algumas dentro de ciclos). Foi a **primeira execução das secções 13 a 16** (T-BE-29 a T-BE-32) e deu 3 falhas, todas corrigidas antes deste registo: (1) um cartão a apontar para a nossa própria origem devolvia 422 em vez de 409 e (2) o domínio da própria plataforma era aceite como domínio de cliente (201 em vez de 404) — a mesma causa nas duas, `parseHttpsUrl(PUBLIC_APP_URL)` devolve `null` quando a origem é `http`, como é em local, e as duas defesas estavam **desligadas em silêncio**; passaram a usar o novo `hostnameOf`; (3) «nem regista pagamentos a si própria» dizia PASSOU sem provar nada, porque o `insert ... select from app.invoices` corria no contexto do cliente, que não via fatura nenhuma, e inserir zero linhas não viola política nenhuma — uma experiência controlada confirmou que a política está certa (`new row violates row-level security policy for table "payments"`), e a afirmação passou a criar a fatura antes. Antes desta execução: 171 funcionais mais 24 pela base de dados (2026-12-15), 127 mais cedo no mesmo dia, 108 a 2026-12-14 e 97 a 2026-12-10). **Estava a falhar no primeiro login desde a migração 0007** e ninguém o sabia — ver T-BE-23; voltou a correr de ponta a ponta depois da correção. Inclui 4 verificações novas do `GET /api/diagnostics/forwarding`: 403 ao `company_editor`, 200 ao `platform_admin`, a cadeia devolvida sem filtragem, e uma cadeia forjada que não é tomada como IP do cliente.
 - gitleaks 8.30.1 (em contentor): 8 ocorrências, **todas em ficheiros ignorados pelo Git** (`.docker/env` e `apps/web/dist/`); zero no que seria commitado.
 - `pnpm --filter @nfc-business/web test:e2e`: **54 execuções a passar** (27 testes × `desktop` e `mobile-360`), contra o build com a CSP de produção.
 - Builds: web com o orçamento do bundle (página pública ~77 KB gzip, abaixo de 100 KB) e api (`dist/server.cjs`, que arranca e responde em JSON).
@@ -559,10 +559,29 @@ T-BE-32). A série foi construída em quatro estados verificados um a um — typ
 (832, 861, 888 e 923 testes) —, e a árvore do último commit é bit a bit igual ao trabalho verificado.
 Como as quatro tarefas tocam os mesmos ficheiros transversais (permissões, constantes, `endpoints.ts`, menu,
 base de dados simulada, scripts), a divisão obrigou a separar esses ficheiros linha a linha; a documentação
-que descreve as quatro em conjunto está toda no último commit, e isso está dito no corpo do primeiro. Testes: **923 unitários**, 185 no `test-migrations.sh` sobre **17 migrações**, typecheck e
-lint limpos. **O verificador funcional do stack (`docker-verificar.sh`) não correu**: o Docker não estava a
-correr neste Mac. As quatro secções novas (13 a 16) estão escritas e com a sintaxe verificada
-(`node --check`), mas **nunca foram executadas** — é a primeira coisa a fazer quando houver Docker.
+que descreve as quatro em conjunto está toda no último commit, e isso está dito no corpo do primeiro. Testes: 185 no `test-migrations.sh` sobre **17 migrações**, typecheck e
+lint limpos.
+
+Depois do push, o Docker arrancou e o verificador funcional **correu de ponta a ponta pela primeira vez com
+as secções 13 a 16**: `scripts/docker-local.sh --recriar` subiu o stack com as 17 migrações e
+`scripts/docker-verificar.sh` deu 3 falhas. As três estão corrigidas e a verificação está
+agora em **288 OK, 0 falhas**, com **926 testes unitários**. As correções, que são código de produção e não
+do verificador:
+
+1. `hostnameOf` novo em `packages/shared/src/validators.ts` — o host de uma origem **seja qual for o
+   esquema**. `sameHost` (cartões, T-BE-29) e `ownHost` (domínios, T-BE-31) liam a nossa própria origem com
+   `parseHttpsUrl`, que devolve `null` quando a origem é `http`. Em local a origem é
+   `http://127.0.0.1:8080`, por isso as duas defesas — um cartão não aponta para a plataforma, e o domínio
+   da plataforma não se regista como domínio de cliente — estavam **desligadas sem erro nenhum**. Qualquer
+   ambiente servido por http tinha o mesmo buraco. Dois testes novos fixam isto.
+2. A afirmação «nem regista pagamentos a si própria» **passava sem provar nada**: o
+   `insert into app.payments ... select from app.invoices` corria no contexto do cliente, que não via fatura
+   nenhuma, e inserir zero linhas não viola política nenhuma. Uma experiência controlada (fatura criada como
+   `postgres`, `insert` no contexto do cliente) devolveu `new row violates row-level security policy for
+   table "payments"` — **a política está certa, a verificação é que era frouxa**. Agora a fatura é criada
+   antes e apagada depois, como já fazia o bloco do `app.leads`.
+3. A secção 13 do `verificar.mjs` aprova de propósito o host da plataforma como domínio de destino e afirma
+   o 409 com `redirect_loop`; a 15 passou a afirmar também o código `domain_not_allowed`.
 
 **Documentação em dia.** Nesta sessão ficaram escritos os ADR-0037 a ADR-0040, as quatro linhas novas de
 `docs/requirements.md` (com os critérios de cada tarefa e o que deles está verificado), o
@@ -595,9 +614,9 @@ já não era verdade (dizia que a resolução do domínio ficava em `sessionStor
    (`Cache-Control: public, max-age=60`) e que expira sozinho quando o domínio muda de dono.
 
 **O que falta, por ordem — os primeiros são todos do dono:**
-1. **Correr o verificador funcional com o Docker a correr**: `bash scripts/docker-local.sh --recriar` (é
-   preciso o `--recriar` por causa das quatro migrações novas) e depois `bash scripts/docker-verificar.sh`.
-   As secções 13 a 16 do `scripts/docker/verificar.mjs` nunca foram executadas.
+1. ~~Correr o verificador funcional com o Docker a correr~~ — **feito a 2026-12-16**:
+   `scripts/docker-local.sh --recriar` e `scripts/docker-verificar.sh`, agora em **288 OK, 0 falhas**.
+   Apanhou duas defesas desligadas em silêncio e uma afirmação frouxa; ver «Estado exato».
 2. ~~Push dos commits locais~~ — **feito a 2026-12-16** (16 commits, `a20700e..6baecaf`). O pull request
    continua a ser do dono: o `gh` não está instalado neste Mac.
 3. **Iniciar sessão em produção e confirmar que entra.** Continua a ser a pendência mais importante: é o
@@ -633,9 +652,9 @@ já não era verdade (dizia que a resolução do domínio ficava em `sessionStor
 - **Envio de SMS pelo servidor** e o resto do que já estava pendente, sem alterações.
 
 **Como verificar em local**: `bash scripts/test-migrations.sh` (185 verificações, 17 migrações);
-`pnpm -r test` (923); `pnpm typecheck` e `pnpm lint` (o lint é na raiz, **não** `pnpm -r lint`: o
+`pnpm -r test` (926); `pnpm typecheck` e `pnpm lint` (o lint é na raiz, **não** `pnpm -r lint`: o
 `packages/shared` não tem esse script). Com Docker: `bash scripts/docker-local.sh --recriar` e
-`bash scripts/docker-verificar.sh`. Contra produção: `bash scripts/check-production.sh` (26 OK) e
+`bash scripts/docker-verificar.sh` (288 OK). Contra produção: `bash scripts/check-production.sh` (26 OK) e
 `--rate-limits` (3 falhas conhecidas até a T-BE-22 fechar).
 
 ---

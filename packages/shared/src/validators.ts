@@ -58,6 +58,26 @@ export function isEmail(value: string): boolean {
 }
 
 /** Aceita apenas URLs https absolutos, sem credenciais e com um domínio real. */
+/**
+ * O host de uma origem configurada, **seja qual for o esquema**.
+ *
+ * Existe por causa de uma armadilha: a origem da própria plataforma é usada para recusar um cartão que
+ * aponte para si mesmo (T-BE-29) e um cliente que tente registar o domínio do painel como seu (T-BE-31).
+ * Lê-la com `parseHttpsUrl` fazia essas duas defesas **desaparecerem em silêncio** fora de produção, onde a
+ * origem é `http://127.0.0.1:8080` — e uma defesa que só existe em produção é uma defesa que nunca se vê
+ * falhar. O destino continua a ter de ser `https`; o que aqui se aceita é só a origem que nós próprios
+ * configurámos.
+ */
+export function hostnameOf(value: string | null | undefined): string | null {
+  if (!value || value.length > LIMITS.urlMax) return null;
+  try {
+    const host = new URL(value).hostname.toLowerCase();
+    return host === '' ? null : host;
+  } catch {
+    return null;
+  }
+}
+
 export function parseHttpsUrl(value: string): URL | null {
   if (value.length > LIMITS.urlMax || URL_FORBIDDEN_PATTERN.test(value)) return null;
   let url: URL;

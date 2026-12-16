@@ -38,7 +38,7 @@ import {
   type CardUpdateRequest,
 } from '@nfc-business/shared/schemas';
 import { buildCardUrl } from '@nfc-business/shared/links';
-import { isAllowedRedirectUrl, parseHttpsUrl } from '@nfc-business/shared/validators';
+import { hostnameOf, isAllowedRedirectUrl, parseHttpsUrl } from '@nfc-business/shared/validators';
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service';
 import { likePattern } from '../audit/audit.controller';
@@ -162,10 +162,11 @@ const notFound = () => new NotFoundException({ error: { code: 'not_found' } });
  * plataforma (T-BE-29): sem isto, o cartão aponta para si mesmo e o visitante entra num ciclo.
  */
 export function sameHost(value: string, origin: string | null | undefined): boolean {
-  if (!origin) return false;
+  // O destino tem de ser https (regra 4); a NOSSA origem lê-se seja qual for o esquema, senão esta
+  // defesa desaparecia em silêncio em local e em qualquer ambiente servido por http.
+  const propria = hostnameOf(origin);
   const destino = parseHttpsUrl(value);
-  const propria = parseHttpsUrl(origin);
-  return destino !== null && propria !== null && destino.hostname.toLowerCase() === propria.hostname.toLowerCase();
+  return propria !== null && destino !== null && destino.hostname.toLowerCase() === propria;
 }
 
 @Controller('cards')

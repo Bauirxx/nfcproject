@@ -19,7 +19,7 @@ import {
   type CustomDomainList,
 } from '@nfc-business/shared/schemas';
 import type { DomainStatus } from '@nfc-business/shared/constants';
-import { parseHttpsUrl } from '@nfc-business/shared/validators';
+import { hostnameOf } from '@nfc-business/shared/validators';
 import type { Response } from 'express';
 import { AuditService } from '../audit/audit.service';
 import { auditActorOf, dbContextOf, requireCompany, requirePermission } from '../common/access';
@@ -102,8 +102,9 @@ export class CustomDomainsController {
     @Inject(DnsService) private readonly dns: DnsService,
     @Inject(ENV) env: Env,
   ) {
-    const origin = env.PUBLIC_APP_URL ? parseHttpsUrl(env.PUBLIC_APP_URL) : null;
-    this.ownHost = origin ? origin.hostname.toLowerCase() : null;
+    // Seja qual for o esquema: em local a origem é `http://127.0.0.1:8080`, e com `parseHttpsUrl` esta
+    // recusa ficava desligada sem ninguém dar por isso (encontrado pela verificação contra o stack).
+    this.ownHost = hostnameOf(env.PUBLIC_APP_URL);
   }
 
   @Get()

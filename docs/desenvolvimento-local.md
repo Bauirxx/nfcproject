@@ -102,7 +102,7 @@ verdadeiros se as chaves estiverem em `.docker/env`. As imagens (`docker/api.Doc
 ## 4. Testes
 
 ```sh
-pnpm check                           # typecheck, lint e 923 testes unitários
+pnpm check                           # typecheck, lint e 926 testes unitários
 scripts/test-migrations.sh           # migrações numa base de dados limpa
 scripts/test-integration.sh          # 45 testes de integração (RLS, isolamento entre empresas)
 pnpm --filter @nfc-business/web test:e2e   # 54 execuções, com a CSP de produção
