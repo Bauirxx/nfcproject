@@ -33,7 +33,7 @@ import { enforceRateLimit, FixedWindowRateLimiter } from '../common/rate-limiter
 import { readCookie, SessionService, type SessionUser } from '../common/session.service';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { ENV, type Env } from '../config/env';
-import { clientIp } from '../public/public.controller';
+import { clientIp } from '../common/client-ip';
 import { readAal, SupabaseAuthService, type SessionTokens } from '../supabase/supabase-auth.service';
 
 /** 5 tentativas de código por minuto por utilizador e por IP (ADR-0004, segundo passo). */
@@ -46,6 +46,8 @@ export const MFA_ATTEMPTS_PER_MINUTE = 5;
 @Controller('auth/mfa')
 export class MfaController {
   private readonly secure: boolean;
+  /** Segredo do proxy do Vercel (ADR-0041); `null` mantém o comportamento antigo. */
+  private readonly edgeSecret: string | null;
   private readonly attempts = new FixedWindowRateLimiter(MFA_ATTEMPTS_PER_MINUTE, 60_000);
 
   constructor(
@@ -55,6 +57,7 @@ export class MfaController {
     @Inject(ENV) env: Env,
   ) {
     this.secure = env.NODE_ENV !== 'development';
+    this.edgeSecret = env.EDGE_SHARED_SECRET ?? null;
   }
 
   /** Inicia a configuração: segredo e URI otpauth. Disponível a administradores ainda sem MFA. */
@@ -156,7 +159,7 @@ export class MfaController {
 
   private limit(req: Request, userId: string, res: Response): void {
     enforceRateLimit(this.attempts, `user:${userId}`, res);
-    enforceRateLimit(this.attempts, `ip:${clientIp(req)}`, res);
+    enforceRateLimit(this.attempts, `ip:${clientIp(req, this.edgeSecret)}`, res);
   }
 }
 

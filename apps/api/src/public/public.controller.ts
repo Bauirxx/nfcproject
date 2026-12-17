@@ -8,6 +8,7 @@ import {
   type PublicLeadRequest,
 } from '@nfc-business/shared/schemas';
 import type { Request, Response } from 'express';
+import { clientIp } from '../common/client-ip';
 import { developmentIpSecret, hashIp } from '../common/ip-hash';
 import { Public } from '../common/public.decorator';
 import { enforceRateLimit, FixedWindowRateLimiter } from '../common/rate-limiter';
@@ -45,6 +46,8 @@ export class PublicController {
   private readonly leadLimiter = new FixedWindowRateLimiter(PUBLIC_LEADS_PER_IP_PER_HOUR, 3_600_000);
   private readonly ipSecret: string;
   private readonly publicOrigin: string | null;
+  /** Segredo do proxy do Vercel (ADR-0041); `null` desliga a verificação e mantém o comportamento antigo. */
+  private readonly edgeSecret: string | null;
 
   constructor(
     @Inject(PublicCardService) private readonly cards: PublicCardService,
@@ -52,6 +55,7 @@ export class PublicController {
   ) {
     this.ipSecret = env.IP_HASH_SECRET ?? developmentIpSecret();
     this.publicOrigin = env.PUBLIC_APP_URL ?? null;
+    this.edgeSecret = env.EDGE_SHARED_SECRET ?? null;
   }
 
   @Get('cards/:token')
@@ -82,12 +86,12 @@ export class PublicController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<void> {
-    enforceRateLimit(this.eventLimiter, clientIp(req), res);
+    enforceRateLimit(this.eventLimiter, clientIp(req, this.edgeSecret), res);
     // Guardado como hash: a chave do limite não retém o token nem o slug em memória.
     enforceRateLimit(this.cardEventLimiter, hashIp(this.ipSecret, 'token' in body ? body.token : body.slug), res);
     res.setHeader('Cache-Control', 'no-store');
     const target = await this.cards.find('token' in body ? { token: body.token } : { slug: body.slug });
-    if (target) await this.cards.recordEvent(target, body.type, hashIp(this.ipSecret, clientIp(req)));
+    if (target) await this.cards.recordEvent(target, body.type, hashIp(this.ipSecret, clientIp(req, this.edgeSecret)));
   }
 
   /**
@@ -101,7 +105,7 @@ export class PublicController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<PublicHost> {
-    enforceRateLimit(this.pageLimiter, clientIp(req), res);
+    enforceRateLimit(this.pageLimiter, clientIp(req, this.edgeSecret), res);
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     const slug = await this.cards.slugForHost(host);
     if (slug === null) {
@@ -129,7 +133,7 @@ export class PublicController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<void> {
-    enforceRateLimit(this.leadLimiter, clientIp(req), res);
+    enforceRateLimit(this.leadLimiter, clientIp(req, this.edgeSecret), res);
     res.setHeader('Cache-Control', 'no-store');
     // Campo-armadilha: nenhuma pessoa o vê, por isso quem o preenche não é pessoa. Mesma resposta, sem gravar.
     if (typeof body.website === 'string' && body.website !== '') return;
@@ -138,7 +142,7 @@ export class PublicController {
     await this.cards.recordLead(
       target,
       { name: body.name, email: body.email, phone: body.phone, message: body.message },
-      hashIp(this.ipSecret, clientIp(req)),
+      hashIp(this.ipSecret, clientIp(req, this.edgeSecret)),
     );
   }
 
@@ -158,7 +162,7 @@ export class PublicController {
   }
 
   private async resolve(lookup: PublicLookup, req: Request, res: Response): Promise<PublicTarget> {
-    enforceRateLimit(this.pageLimiter, clientIp(req), res);
+    enforceRateLimit(this.pageLimiter, clientIp(req, this.edgeSecret), res);
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     const target = await this.cards.find(lookup);
     if (!target) {
@@ -169,7 +173,3 @@ export class PublicController {
   }
 }
 
-/** IP do cliente segundo o Express (respeita `trust proxy`, configurado no arranque). */
-export function clientIp(req: Request): string {
-  return req.ip ?? req.socket.remoteAddress ?? 'unknown';
-}
