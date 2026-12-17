@@ -119,8 +119,10 @@ Fase 5 (antes de gravar os chips definitivos):
 
 ## Problemas conhecidos e pontos por confirmar
 
-- **AVARIA ABERTA EM PRODUÇÃO, encontrada a 2026-12-16 logo depois do push: a página pública responde 500 a
-  todos os cartões.** `GET https://nfcproject-im6b.onrender.com/api/public/cards/<token>` (token com o
+- **AVARIA RESOLVIDA A 2026-12-17, aberta durante menos de um dia: a página pública respondia 500 a todos os
+  cartões.** O dono aplicou `supabase/aplicar-pendentes.sql` inteiro no SQL Editor e os três 500 passaram a
+  404 — a resposta certa para um token inexistente. `scripts/check-production.sh` confirmou **26 de 26, zero
+  falhas**. As migrações 0001 e 0005 a 0017 estão **aplicadas em produção**. Registo do que aconteceu: `GET https://nfcproject-im6b.onrender.com/api/public/cards/<token>` (token com o
   formato certo) devolve `{"error":{"code":"internal_error"}}`, e o `/contact.vcf` também. **Causa: o Render
   tinha o deploy automático ligado e o push de hoje levou para produção o código das T-BE-24 a T-BE-32 sem
   nenhuma das migrações 0010 a 0017.** O código lê colunas que a vista `app.public_cards` em produção ainda
@@ -129,12 +131,9 @@ Fase 5 (antes de gravar os chips definitivos):
   `GET /api/public/hosts/:host` responde 500 em vez de 404 (a rota existe, a tabela `app.custom_domains`
   não), enquanto uma rota inventada dá 404 e o `/api/health` dá 200.
   **Impacto:** todos os cartões em circulação, lidos por NFC ou QR, mostram erro. É o núcleo do produto.
-  **Correção:** aplicar `supabase/aplicar-pendentes.sql` inteiro no SQL Editor do Supabase — é não
-  destrutivo, idempotente e contém as migrações 0001 e 0005 a 0017 pela ordem certa. Não é preciso reverter
-  o deploy: o código é mais novo do que o esquema, e aplicar o esquema alinha os dois. **Alternativa mais
-  rápida se quiser a página de pé antes de mexer na base de dados:** reverter para o deploy anterior no
-  painel do Render (Deploys → o anterior → Redeploy). As duas resolvem; aplicar as migrações é o caminho
-  para a frente e é preciso de qualquer forma.
+  **Correção aplicada:** `supabase/aplicar-pendentes.sql` inteiro no SQL Editor do Supabase (não destrutivo,
+  idempotente, migrações 0001 e 0005 a 0017 pela ordem certa). Não foi preciso reverter o deploy: o código
+  estava à frente do esquema, e aplicar o esquema alinhou os dois.
   **O que isto ensinou:** o item «confirmar o Auto-Deploy a Off no Render» estava na lista de pendências do
   dono como uma arrumação, e não era — era o que impedia exatamente isto. O `render.yaml` sozinho não chega.
 
@@ -524,7 +523,7 @@ repetidas desde então (o gitleaks em contentor e os e2e).
 - gitleaks 8.30.1 (em contentor): 8 ocorrências, **todas em ficheiros ignorados pelo Git** (`.docker/env` e `apps/web/dist/`); zero no que seria commitado.
 - `pnpm --filter @nfc-business/web test:e2e`: **54 execuções a passar** (27 testes × `desktop` e `mobile-360`), contra o build com a CSP de produção.
 - Builds: web com o orçamento do bundle (página pública ~77 KB gzip, abaixo de 100 KB) e api (`dist/server.cjs`, que arranca e responde em JSON).
-- `scripts/check-production.sh` contra produção (2026-12-10, depois do merge e do deploy): **26 das 26 verificações de borda a passar**. Com `--rate-limits`: **3 falhas**, que são o defeito aberto da T-BE-22 e não ruído do teste — pelo frontend passam 250 de 250 pedidos sem um 429, e direto à API passam 224.
+- `scripts/check-production.sh` contra produção (**2026-12-17, depois de as migrações 0010 a 0017 serem aplicadas: 26 das 26 a passar**; também 26/26 a 2026-12-10). Com `--rate-limits`: **3 falhas**, que são o defeito aberto da T-BE-22 e não ruído do teste — pelo frontend passam 250 de 250 pedidos sem um 429, e direto à API passam 224.
 - CI no GitHub (**PR #17**, 2026-12-09): **8 de 10 verificações verdes à primeira**, com o `images`, o `e2e` e o passo de integração do job «Base de dados» a correrem fora deste Mac pela primeira vez — e a passarem. As duas que falharam (`Vulnerabilidades em dependências`, `Semgrep`) estão corrigidas; ver «Alterações recentes».
 - A instabilidade sob carga dos `findBy*` está resolvida (`asyncUtilTimeout` de 5 s em `src/test/setup.ts`); três execuções seguidas do `pnpm test` da raiz, verdes.
 - `scripts/test-migrations.sh`: **130 verificações a passar** sobre **13 migrações** (aplicadas duas vezes num PostgreSQL 17 limpo, regra 3; inclui os sete cenários do espelho da 0006, os 14 privilégios da 0008, as 8 do `status` da 0009, as 12 do `kind` da 0010, as 16 dos serviços da 0011, as 22 do inventário da 0012 e as 22 do acesso delegado da 0013, com mutação de controlo em cada bloco novo). Verificado a 2026-12-15. A secção 12 apanhou uma armadilha real: reaplicar sozinha uma migração anterior **remove da lista fechada do `audit_logs` as ações das posteriores**, porque cada uma reescreve a lista inteira — fica verificado nos dois sentidos.
@@ -638,10 +637,9 @@ já não era verdade (dizia que a resolução do domínio ficava em `sessionStor
    Apanhou duas defesas desligadas em silêncio e uma afirmação frouxa; ver «Estado exato».
 2. ~~Push dos commits locais~~ — **feito a 2026-12-16** (16 commits, `a20700e..6baecaf`). O pull request
    continua a ser do dono: o `gh` não está instalado neste Mac.
-3. **PRIMEIRO DE TODOS, e é urgente: aplicar `supabase/aplicar-pendentes.sql` em produção.** A página
-   pública está a responder 500 a todos os cartões desde o push de hoje — o Render auto-deployou código que
-   precisa das migrações 0010 a 0017 e elas não estão aplicadas. Detalhe em «Problemas conhecidos». Isto
-   passou à frente dos pontos 4 e 5, que eram a ordem planeada; o ponto 5 **é** esta ação, agora em cima.
+3. ~~Aplicar `supabase/aplicar-pendentes.sql` em produção~~ — **feito pelo dono a 2026-12-17**, e fechou a
+   avaria da página pública. As migrações 0001 e 0005 a 0017 estão aplicadas em produção, e o
+   `scripts/check-production.sh` confirmou **26 de 26, zero falhas** (antes falhavam 4).
 4. **Iniciar sessão em produção e confirmar que entra.** Continua a ser a pendência mais importante: é o
    risco da fase B do ADR-0027. **Se não entrar:** reverter o deploy no Render; as migrações não precisam
    de ser desfeitas.
@@ -660,7 +658,9 @@ já não era verdade (dizia que a resolução do domínio ficava em `sessionStor
    certificado, à medida que forem registados. A plataforma não pode fazer este passo sozinha; está
    documentado no `docs/deploy.md`.
 8. **Confirmar o interruptor do deploy automático no painel do Render** (Settings → Build & Deploy →
-   Auto-Deploy → Off), porque a alteração ao `render.yaml` pode ser inerte.
+   Auto-Deploy → Off), porque a alteração ao `render.yaml` **é inerte** — está provado: o `autoDeploy: false`
+   está no ficheiro desde 2026-12-10 e o push de 2026-12-16 foi deployado na mesma. Enquanto este
+   interruptor estiver ligado, qualquer push pode repetir a avaria.
 9. Resto das pendências do dono, inalteradas: cópia de segurança fora do Mac e primeiro teste de restauro
    (critério 3 da T-BE-09), contactos e simulação do plano de incidentes (T-BE-10), proteger o `main` no
    GitHub, alertas do Dependabot, «After CI Checks Pass» no Render, e os modelos de email e Redirect URLs
@@ -1062,9 +1062,9 @@ se não precisar dele (`docker stop baquirxxxx-postgres-1`). Não o parei por n�
 1. ~~Reposição do MFA por um administrador~~ — **feita a 2026-11-20** (T-BE-12, ADR-0023), e o caso de isolamento de `isolation.integration.test.ts` **passou a correr a 2026-12-04** (T-BE-16): nada em falta.
 2. ~~Procedimento de gravação dos chips NFC~~ — **feito a 2026-12-02** (T-BE-14, ADR-0026, `docs/gravacao-dos-chips.md`). Falta só o dono gravar o primeiro chip, depois do domínio próprio.
 3. ~~Papel e empresa a partir de `app.users`: fase B~~ — **feita a 2026-12-09** (T-BE-20, ADR-0027). Falta ao dono aplicar o `supabase/aplicar-pendentes.sql` (agora inclui a 0007) ANTES de o deploy entrar em produção.
-4. ~~Clientes particulares no modelo~~ — **feito a 2026-12-14** (T-BE-24, ADR-0033, migração 0010). ~~Serviços contratados por organização~~ — **feito a 2026-12-15** (T-BE-25, ADR-0034, migração 0011): o `can()` passou a *papel ∩ serviços*. Falta ao dono aplicar a 0010 e a 0011 em produção e o deploy do código — **a 0011 antes do deploy**. ~~Inventário de cartões físicos~~ — **feito a 2026-12-15** (T-BE-26, ADR-0035, migração 0012). ~~Acesso delegado aos dados privados~~ — **feito a 2026-12-15** (T-BE-27, ADR-0036, migração 0013): o operador deixou de aceder aos perfis e aos envios de contacto por ser operador. Falta ao dono aplicar a 0010, a 0011, a 0012 e a 0013 em produção e o deploy do código — **cada migração antes do deploy do código que depende dela**. ~~Modo de redirecionamento do cartão~~ — **feito a 2026-12-16** (T-BE-29, ADR-0037, migração 0014). ~~Captação de contactos na página pública~~ — **feita a 2026-12-16** (T-BE-30, ADR-0038, migração 0015). ~~Domínio próprio por cliente~~ — **feito a 2026-12-16** (T-BE-31, ADR-0039, migração 0016). ~~Faturação com confirmação manual~~ — **feita a 2026-12-16** (T-BE-32, ADR-0040, migração 0017). Falta ao dono aplicar as migrações 0010 a 0017 **por ordem crescente** (ver a armadilha da ordem em «Retomar aqui») e, para a T-BE-31, acrescentar cada domínio próprio ao projeto do alojamento.
+4. ~~Clientes particulares no modelo~~ — **feito a 2026-12-14** (T-BE-24, ADR-0033, migração 0010). ~~Serviços contratados por organização~~ — **feito a 2026-12-15** (T-BE-25, ADR-0034, migração 0011): o `can()` passou a *papel ∩ serviços*. Falta ao dono aplicar a 0010 e a 0011 em produção e o deploy do código — **a 0011 antes do deploy**. ~~Inventário de cartões físicos~~ — **feito a 2026-12-15** (T-BE-26, ADR-0035, migração 0012). ~~Acesso delegado aos dados privados~~ — **feito a 2026-12-15** (T-BE-27, ADR-0036, migração 0013): o operador deixou de aceder aos perfis e aos envios de contacto por ser operador. Falta ao dono aplicar a 0010, a 0011, a 0012 e a 0013 em produção e o deploy do código — **cada migração antes do deploy do código que depende dela**. ~~Modo de redirecionamento do cartão~~ — **feito a 2026-12-16** (T-BE-29, ADR-0037, migração 0014). ~~Captação de contactos na página pública~~ — **feita a 2026-12-16** (T-BE-30, ADR-0038, migração 0015). ~~Domínio próprio por cliente~~ — **feito a 2026-12-16** (T-BE-31, ADR-0039, migração 0016). ~~Faturação com confirmação manual~~ — **feita a 2026-12-16** (T-BE-32, ADR-0040, migração 0017). As migrações 0010 a 0017 **foram aplicadas em produção a 2026-12-17**, pela ordem certa, com o `aplicar-pendentes.sql` inteiro. Falta ao dono, para a T-BE-31, acrescentar cada domínio próprio ao projeto do alojamento.
 5. **Medir a cadeia de proxies e fechar a T-BE-22** — `GET /api/diagnostics/forwarding` como `platform_admin` (ADR-0032). Substitui a antiga tarefa «confirmar o `TRUST_PROXY_HOPS=2`»: o número não se confirma por suposição, mede-se.
-6. **Correr `scripts/check-production.sh` depois do próximo deploy** (critério 1 da T-BE-13). Quatro das 26 verificações falham hoje porque as correções ainda não estão publicadas.
+6. ~~Correr `scripts/check-production.sh` depois do próximo deploy~~ (critério 1 da T-BE-13) — **feito a 2026-12-17, 26 de 26, zero falhas**. Com `--rate-limits` continuam as 3 falhas conhecidas, que são o defeito da T-BE-22 e não ruído do teste.
 7. ~~T-FE-26 (axe)~~, ~~T-FE-27 (Playwright)~~ e ~~T-BE-16 (integração sem Supabase)~~ — **feitas** (2026-11-20, 2026-12-02 e 2026-12-04). Com a T-FE-27 fechou também a T-FE-01. A RNF-FE-09 está cumprida. **Quando o CI correr os passos novos pela primeira vez**, confirmar que passam também no runner: o job `e2e` (mais lento do que este Mac; há `retries: 1`) e o passo de integração do job «Base de dados» (liga ao serviço `postgres` com `scram-sha-256`, ao contrário do cluster local que usa `trust`).
 8. **Em cada passo:** atualizar `docs/codebase-graph.md`, `docs/requirements.md` e este ficheiro; só marcar Concluída o que cumprir a Definition of Done.
 
