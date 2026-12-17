@@ -96,5 +96,21 @@ saber o valor certo, nem de notar quando deixasse de ser.
 - T-BE-22 fica **Em testes**: o código e a ferramenta de medição estão prontos e verificados localmente; o
   critério fecha quando a medição em produção fixar o número e a secção 8 do `scripts/check-production.sh`
   passar pelo caminho do frontend.
+- **Medição feita em produção a 2026-12-17**, e fechou a T-BE-22. A cadeia tem **4** entradas pelo caminho do
+  Vercel — visitante, edge do Vercel (AWS Cidade do Cabo), Cloudflare à frente do Render, balanceador do
+  Render. Estava configurado 2, e `req.ip` devolvia o endereço da Cloudflare: todos os visitantes no mesmo
+  cesto. Com `TRUST_PROXY_HOPS=4` no painel do Render, `matchesConfigured: true` e
+  `check-production.sh --rate-limits` passou de 3 falhas a **30 de 30** (58 aceites em 250 pelo frontend).
+- **As duas metades do ponto 3 foram feitas, e deram respostas diferentes conforme o caminho.** Com 25
+  pedidos, cada um com um `X-Forwarded-For` forjado diferente: **pelo frontend, 15 bloqueados** — a cadeia
+  forjada não cria cestos novos, logo 4 não está alto demais, que era o que faltava provar; **direto ao
+  Render, os 25 passaram**. Por esse caminho a cadeia honesta tem 3 entradas e não 4, por isso a entrada
+  forjada cai exatamente no índice que o `trust proxy = 4` devolve. É o risco que o ponto 6 deste ADR diz
+  manter-se, e **mudou de forma com a correção**: com 2, o caminho direto não era forjável — era globalmente
+  limitado, o que é outra avaria e não uma proteção. Um único número não pode servir os dois caminhos ao
+  mesmo tempo, e entre eles escolheu-se o que os clientes usam. A mitigação continua a ser a da fase 5
+  (domínio próprio com o backend atrás do mesmo edge); mais barata, se se quiser antes disso: o rewrite do
+  Vercel passar um cabeçalho secreto e a API recusar os pedidos públicos que não o tragam — precisaria de ADR
+  próprio.
 - O endpoint não escreve em `audit_logs`: é uma leitura, sem efeito e sem dados de clientes. Se vier a
   devolver mais do que a cadeia do próprio pedido, passa a ser auditado.

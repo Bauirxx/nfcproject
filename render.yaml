@@ -40,11 +40,21 @@ services:
       # Hash dos IPs nas estatísticas (ADR-0014): o Render gera um valor aleatório.
       - key: IP_HASH_SECRET
         generateValue: true
-      # Número de proxies à frente do backend. POR CONFIRMAR POR MEDIÇÃO (T-BE-22, ADR-0032): o valor '2'
-      # foi assumido no ADR-0025, mas as contagens de `scripts/check-production.sh` indicam uma cadeia mais
-      # longa. Medir com `GET /api/diagnostics/forwarding` e corrigir aqui **e** no painel do Render.
+      # Número de proxies à frente do backend. **MEDIDO em produção a 2026-12-17** (T-BE-22, ADR-0032) com
+      # `GET /api/diagnostics/forwarding` a partir do caminho do frontend, sem cabeçalho forjado: a cadeia
+      # tem 4 entradas — visitante, edge do Vercel, Cloudflare do Render e balanceador interno do Render.
+      # Com '2' o `req.ip` devolvia `172.71.…`, um endereço da Cloudflare: todos os visitantes no mesmo
+      # cesto, que é o defeito T-BE-22.
+      #
+      # **Este valor tem de ser mudado também no painel do Render**, e é lá que conta: o serviço não está
+      # ligado ao blueprint, por isso este ficheiro sozinho não altera nada em produção (foi assim que o
+      # `autoDeploy: false` daqui não impediu o deploy automático de 2026-12-16).
+      #
+      # Se a cadeia mudar — outro alojamento, outro CDN —, este número deixa de corresponder **sem nada
+      # falhar**: medir outra vez. Um salto a menos torna o limite global; um salto a mais deixa o cliente
+      # escolher o seu IP, o que é pior.
       - key: TRUST_PROXY_HOPS
-        value: '2'
+        value: '4'
       # Origem do frontend (link do cartão no VCF), definida depois de publicar no Vercel.
       - key: PUBLIC_APP_URL
         sync: false

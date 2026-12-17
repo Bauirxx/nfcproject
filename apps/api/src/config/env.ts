@@ -119,6 +119,11 @@ export const envSchema = z.object({
    * caminho do edge. Um salto a menos faz os limites contarem por proxy e não por visitante (T-BE-22); um
    * salto a mais deixa o cliente escolher o seu IP (ADR-0025). Não é inferível do código — mede-se em cada
    * ambiente com `GET /api/diagnostics/forwarding` (ADR-0032) e confirma-se com `scripts/check-production.sh`.
+   *
+   * Medido em produção a 2026-12-17: **4** pelo caminho do Vercel (visitante, edge do Vercel, Cloudflare do
+   * Render, balanceador do Render). Em local, atrás do nginx do stack Docker, é 1. O `default` continua a
+   * ser 1 de propósito: é o valor seguro quando ninguém mediu nada — torna o limite global em vez de
+   * forjável.
    */
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
   /** Origem pública do frontend (por exemplo https://nfc-business.vercel.app), usada no link do VCF. */
