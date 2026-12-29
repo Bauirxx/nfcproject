@@ -123,7 +123,7 @@ Fase 5 (antes de gravar os chips definitivos):
      Produção nunca esteve afetada.
   2. **Análise estática** — falso positivo do Semgrep sobre `EDGE_SECRET_HEADER`, resolvido ao renomear para
      `EDGE_HEADER`.
-  3. **Vulnerabilidades** — **por resolver**: `vite` (crítica, GHSA-p4f5-76q4-ffq7, RCE no servidor de
+  3. **Vulnerabilidades** — resolvido pela T-BE-36, com `overrides`: `vite` (crítica, GHSA-p4f5-76q4-ffq7, RCE no servidor de
      desenvolvimento exposto à rede) e `parse5` (alta, negação de serviço). Ambas são dependências **de
      desenvolvimento**, transitivas por `vitest` e `vitest → jsdom`, e nenhuma afeta o build de produção. Nenhum
      dos PRs do Dependabot abertos as resolve. Os prazos da regra 10 contam desde 2026-12-16.
