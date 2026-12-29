@@ -115,6 +115,31 @@ Fase 5 (antes de gravar os chips definitivos):
 
 ## Problemas conhecidos e pontos por confirmar
 
+- **AVARIA DE 2026-12-29, aberta cerca de 40 minutos: a API respondia 502 por detrás do Vercel.** Causada
+  pela própria T-BE-33, assim que o PR #22 entrou no `main`. O `routes` com `transforms` tentava pôr o
+  `x-origin-secret` com o valor de `ORIGIN_SECRET`, e o Vercel recusava o pedido inteiro com
+  `TRANSFORM_INVALID_HEADER_VALUE`. **O backend nunca esteve em causa**: medido diretamente, o Render
+  respondia `200` no `/api/health` e `404` num cartão inexistente, enquanto o mesmo pedido pelo Vercel dava
+  `502`.
+
+  Causa provável do valor inválido: o comando documentado para gerar o segredo,
+  `openssl rand -hex 32 | pbcopy`, copia **também o fim de linha**, e uma quebra de linha não é um valor
+  válido para um cabeçalho HTTP. O comando certo é `openssl rand -hex 32 | tr -d '\n' | pbcopy`.
+
+  **Porque é que o preview não a apanhou**: o Preview Deployment foi construído *antes* de a variável
+  `ORIGIN_SECRET` existir. Sem variável, o Vercel envia a cadeia literal `$ORIGIN_SECRET`, que é um valor
+  de cabeçalho válido — por isso o preview passou nos três testes e mesmo assim produção partiu. **Um
+  preview só prova o que exercita**: para valer, tem de ser construído depois de a configuração estar toda
+  no lugar.
+
+  Reposto por `9d23446`, que devolve o `vercel.json` ao estado de `452ad74`, campo a campo. Produção
+  confirmada a seguir: `check-production.sh` com 26 de 26, zero falhas.
+
+- **O Auto-Deploy do Render está LIGADO**, ao contrário do que ficou assumido a 2026-12-17. Visto no painel
+  a 2026-12-29: o merge `4c45a8f` disparou um deploy do backend com `TRIGGER: Auto-Deploy`. Desta vez não
+  fez mal (sem `EDGE_SHARED_SECRET` o backend comporta-se como antes), mas foi exatamente isto que causou a
+  avaria de 2026-12-16, quando o código foi para produção sem as migrações.
+
 - **O CI estava vermelho no `main` desde 2026-12-16 e ninguém deu por isso**, porque os deploys do Vercel e do
   Render não passam pelo CI. Descoberto a 2026-12-29 ao abrir o PR #22. Três jobs falhavam:
   1. **Base de dados** — resolvido pela T-BE-34 (as vistas públicas e o `pg_migracoes`) e pela T-BE-35. O
