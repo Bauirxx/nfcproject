@@ -74,6 +74,9 @@ echo
 echo 'Testes de integração:'
 cd apps/api
 # O `SUPABASE_URL` só serve para montar o endereço público das imagens (`UploadsService`); nada liga lá.
+# A chave `service_role` é limpa de propósito: `testAccounts()` prefere o Supabase quando a encontra, e uma
+# chave deixada no ambiente da máquina faria os testes tentarem falar com um Supabase que não está ali. O
+# canal administrativo destes testes é sempre o `TEST_ADMIN_DATABASE_URL`, local.
 # O `TEST_ADMIN_DATABASE_URL` é o canal administrativo dos testes — a aplicação continua a ligar-se como
 # `app_backend` pelo `DATABASE_URL`. Nunca definir isto em produção.
 DB_INTEGRATION=1 \
@@ -81,6 +84,7 @@ NODE_ENV=test \
 DATABASE_URL="$BACKEND_URL" \
 TEST_ADMIN_DATABASE_URL="$URL" \
 SUPABASE_URL='http://localhost:54321' \
+SUPABASE_SERVICE_ROLE_KEY= \
 IP_HASH_SECRET="$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')" \
 PUBLIC_APP_URL='http://127.0.0.1:5173' \
   pnpm exec vitest run "${FICHEIROS[@]}"

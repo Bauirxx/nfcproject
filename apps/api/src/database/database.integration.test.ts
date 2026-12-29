@@ -109,9 +109,14 @@ describe.runIf(enabled)('DatabaseService (base de dados real)', () => {
   it('public_cards só mostra cartões ativos e só os campos públicos (dados de teste com rollback)', async () => {
     const rollback = new Error('rollback de teste');
     let seen: { tokens: string[]; row: Record<string, unknown> | undefined } | undefined;
+    // Desde a 0013 (ADR-0036) inserir a organização exige o operador da plataforma e inserir o perfil exige o
+    // contexto da própria organização — e um contexto vale por transação. A organização entra primeiro, fora
+    // da transação que se desfaz; o que o rollback tem de levar é o perfil e os cartões.
+    await service.withContext({ companyId: null, isPlatformAdmin: true }, (db) =>
+      db.query(`insert into app.companies (id, name, contact_email) values ('co_it', 'IT', 'it@exemplo.test')`),
+    );
     await expect(
-      service.withContext({ companyId: null, isPlatformAdmin: true }, async (db) => {
-        await db.query(`insert into app.companies (id, name, contact_email) values ('co_it', 'IT', 'it@exemplo.test')`);
+      service.withContext({ companyId: 'co_it', isPlatformAdmin: false }, async (db) => {
         await db.query(
           `insert into app.profiles (id, company_id, slug, display_name, title, bio, visibility, contacts)
            values ('p_it', 'co_it', 'perfil-it', 'Perfil IT', 'Cargo privado', 'Bio pública',
@@ -139,11 +144,15 @@ describe.runIf(enabled)('DatabaseService (base de dados real)', () => {
     expect(JSON.stringify(seen?.row?.contacts)).not.toContain('"id"');
 
     // O rollback não deixou nada para trás.
-    const left = await service.withContext({ companyId: null, isPlatformAdmin: true }, async (db) => {
-      const result = await db.query<{ n: number }>(`select count(*)::int as n from app.companies where id = 'co_it'`);
+    const left = await service.withContext({ companyId: 'co_it', isPlatformAdmin: false }, async (db) => {
+      const result = await db.query<{ n: number }>(`select count(*)::int as n from app.profiles where id = 'p_it'`);
       return result.rows[0]?.n;
     });
     expect(left).toBe(0);
+
+    await service.withContext({ companyId: null, isPlatformAdmin: true }, (db) =>
+      db.query(`delete from app.companies where id = 'co_it'`),
+    );
   });
 
   it('o app_backend não pode correr a anonimização (só o pg_cron)', async () => {

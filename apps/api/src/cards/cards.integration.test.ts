@@ -35,22 +35,37 @@ describe.runIf(enabled)('Cartões (base de dados real)', () => {
   const admin = { companyId: null, isPlatformAdmin: true };
   let cardId = '';
 
+  // Desde a 0013 (ADR-0036) o operador da plataforma **não** alcança `app.profiles`: são dados privados do
+  // cliente. Os perfis de teste criam-se e apagam-se no contexto da própria organização, como na aplicação.
+  const comoEmpresa = (id: string) => ({ companyId: id, isPlatformAdmin: false });
+  const EMPRESAS = ['co_itc_a', 'co_itc_b'];
+
   async function cleanup() {
-    await database.withContext(admin, async (db) => {
-      await db.query(`delete from app.cards where company_id in ('co_itc_a', 'co_itc_b')`);
-      await db.query(`delete from app.profiles where company_id in ('co_itc_a', 'co_itc_b')`);
-      await db.query(`delete from app.companies where id in ('co_itc_a', 'co_itc_b')`);
-    });
+    await database.withContext(admin, (db) =>
+      db.query(`delete from app.cards where company_id in ('co_itc_a', 'co_itc_b')`),
+    );
+    for (const empresa of EMPRESAS) {
+      await database.withContext(comoEmpresa(empresa), (db) =>
+        db.query(`delete from app.profiles where company_id = $1`, [empresa]),
+      );
+    }
+    await database.withContext(admin, (db) =>
+      db.query(`delete from app.companies where id in ('co_itc_a', 'co_itc_b')`),
+    );
   }
 
   beforeAll(async () => {
     await cleanup();
-    await database.withContext(admin, async (db) => {
-      await db.query(`insert into app.companies (id, name, contact_email) values
-        ('co_itc_a', 'ITC A', 'a@exemplo.test'), ('co_itc_b', 'ITC B', 'b@exemplo.test')`);
-      await db.query(`insert into app.profiles (id, company_id, slug, display_name) values
-        ('p_itc_a', 'co_itc_a', 'itc-perfil-a', 'Perfil A'), ('p_itc_b', 'co_itc_b', 'itc-perfil-b', 'Perfil B')`);
-    });
+    await database.withContext(admin, (db) =>
+      db.query(`insert into app.companies (id, name, contact_email) values
+        ('co_itc_a', 'ITC A', 'a@exemplo.test'), ('co_itc_b', 'ITC B', 'b@exemplo.test')`),
+    );
+    await database.withContext(comoEmpresa('co_itc_a'), (db) =>
+      db.query(`insert into app.profiles (id, company_id, slug, display_name) values ('p_itc_a', 'co_itc_a', 'itc-perfil-a', 'Perfil A')`),
+    );
+    await database.withContext(comoEmpresa('co_itc_b'), (db) =>
+      db.query(`insert into app.profiles (id, company_id, slug, display_name) values ('p_itc_b', 'co_itc_b', 'itc-perfil-b', 'Perfil B')`),
+    );
   });
 
   afterAll(async () => {

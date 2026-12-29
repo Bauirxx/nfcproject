@@ -117,7 +117,10 @@ Fase 5 (antes de gravar os chips definitivos):
 
 - **O CI estava vermelho no `main` desde 2026-12-16 e ninguém deu por isso**, porque os deploys do Vercel e do
   Render não passam pelo CI. Descoberto a 2026-12-29 ao abrir o PR #22. Três jobs falhavam:
-  1. **Base de dados** — resolvido pela T-BE-34 (as vistas públicas e o `pg_migracoes`).
+  1. **Base de dados** — resolvido pela T-BE-34 (as vistas públicas e o `pg_migracoes`) e pela T-BE-35. O
+     erro das migrações escondia uma segunda avaria: cinco ficheiros de integração ficaram para trás da
+     T-BE-27, que retirou ao operador da plataforma o acesso a `app.profiles` e `app.contact_shares`.
+     Produção nunca esteve afetada.
   2. **Análise estática** — falso positivo do Semgrep sobre `EDGE_SECRET_HEADER`, resolvido ao renomear para
      `EDGE_HEADER`.
   3. **Vulnerabilidades** — **por resolver**: `vite` (crítica, GHSA-p4f5-76q4-ffq7, RCE no servidor de
