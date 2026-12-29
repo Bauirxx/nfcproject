@@ -3,14 +3,14 @@
 
 import { describe, expect, it } from 'vitest';
 import type { Request } from 'express';
-import { cameFromOurEdge, clientIp, EDGE_SECRET_HEADER } from './client-ip';
+import { cameFromOurEdge, clientIp, EDGE_HEADER } from './client-ip';
 
 const SEGREDO = 'a'.repeat(32);
 
 /** Um pedido como o Express o entrega: `ip` já resolvido pelo `trust proxy` do arranque. */
 function pedido(opcoes: { ip?: string; socket?: string; segredo?: string | string[] }): Request {
   const headers: Record<string, string | string[]> = {};
-  if (opcoes.segredo !== undefined) headers[EDGE_SECRET_HEADER] = opcoes.segredo;
+  if (opcoes.segredo !== undefined) headers[EDGE_HEADER] = opcoes.segredo;
   return {
     headers,
     ip: opcoes.ip,
