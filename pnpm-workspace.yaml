@@ -26,3 +26,10 @@ overrides:
   # e de argumentos **no Windows**. Via eslint, só desenvolvimento, e o backend corre em Linux — mas o
   # repositório é trabalhado também num PC Windows, por isso não fica por corrigir.
   cross-spawn@<7.1.1: 7.1.1
+  # GHSA-p4f5-76q4-ffq7 (crítica): execução remota de código no servidor de desenvolvimento do Vite quando
+  # exposto à rede. Via vitest, @vitest/mocker e msw, só desenvolvimento — o build de produção não levanta
+  # servidor nenhum, e o frontend é servido estaticamente pelo Vercel.
+  vite@>=8.3.0 <8.3.7: 8.3.8
+  # GHSA do parse5 (alta): negação de serviço por emparelhamento incorreto de pares substitutos baixos.
+  # Via vitest → jsdom, só desenvolvimento.
+  parse5@<8.1.1: 8.1.1

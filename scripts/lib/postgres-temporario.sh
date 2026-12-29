@@ -105,9 +105,27 @@ create table if not exists storage.buckets (
 SQL
 }
 
+# Deixa cair as vistas públicas, pela dependente primeiro.
+#
+# `create or replace view` **não pode retirar colunas**, e as vistas foram crescendo (a 0014 acrescentou
+# `mode` e `redirect_url`, a 0015 acrescentou `lead_form`). Reaplicar a 0001 por cima da vista atual falha
+# com «cannot drop columns from view». Deixá-las cair antes faz a 0001 recriar a forma antiga, e as
+# migrações seguintes voltam a pô-las na forma atual — que é precisamente a razão de a regra ser aplicar
+# sempre por ordem crescente, desde a primeira.
+#
+# Numa base limpa isto não faz nada. O `scripts/test-migrations.sh` chama a mesma função antes da segunda
+# passagem: a regra vive aqui para os dois caminhos não voltarem a divergir, como divergiram até 2026-12-28.
+pg_largar_vistas_publicas() {
+  local url="$1"
+  psql "$url" -q -c 'drop view if exists app.public_hosts' >/dev/null 2>&1 || true
+  psql "$url" -q -c 'drop view if exists app.public_cards' >/dev/null 2>&1 || true
+  psql "$url" -q -c 'drop view if exists app.public_profiles' >/dev/null 2>&1 || true
+}
+
 # Aplica as migrações por ordem de nome. Devolve erro no primeiro ficheiro que falhe.
 pg_migracoes() {
   local url="$1" migracao
+  pg_largar_vistas_publicas "$url"
   for migracao in supabase/migrations/*.sql; do
     psql "$url" -v ON_ERROR_STOP=1 -q -f "$migracao" >/dev/null || {
       echo "Falhou a migração $(basename "$migracao")" >&2

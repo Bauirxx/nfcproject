@@ -70,6 +70,18 @@ aceites_antes_do_limite() {
       | grep -c '^404$'; } || true
 }
 
+# Idem, mas cada pedido leva um `X-Forwarded-For` **diferente e forjado**.
+#
+# Isto não mede o limite: mede se o cliente consegue escolher a chave do limite. Se o número de saltos
+# estiver um acima da cadeia honesta daquele caminho, cada valor forjado abre um cesto novo e passam todos.
+# Foi o que se mediu a 2026-12-17 no caminho direto, com 25 em 25 — ver o ADR-0041.
+aceites_com_ip_forjado() {
+  { seq 1 "$2" \
+      | xargs -P 10 -I{} curl -sS -o /dev/null -w '%{http_code}\n' --max-time "$TIMEOUT" \
+          -H 'X-Forwarded-For: 203.0.113.{}' "$1" 2>/dev/null \
+      | grep -c '^404$'; } || true
+}
+
 echo
 echo "Frontend: $FRONTEND"
 echo "API (direta): $API"
@@ -172,8 +184,19 @@ if [ "$RATE_LIMITS" = '1' ]; then
     check "$NOME: o limite é por cliente e não por IP de proxy (aceites: $ACEITES, esperado ≤ $TETO)" \
       "$([ "$ACEITES" -le "$TETO" ] && echo 1 || echo 0)" \
       "passaram $ACEITES, ou seja cerca de $(( (ACEITES + 59) / 60 )) cestos de 60"
+    # A outra metade, e a que faltava: o cliente não pode escolher a sua própria chave. Um salto a mais faz
+    # o limite desaparecer sem nada falhar, e é o erro mais perigoso dos dois (ADR-0032, ADR-0041).
+    FORJADOS="$(aceites_com_ip_forjado "$BASE/api/public/cards/$INVALID" "$TOTAL")"
+    check "$NOME: um X-Forwarded-For forjado não cria cestos novos (aceites: $FORJADOS, esperado ≤ $TETO)" \
+      "$([ "$FORJADOS" -le "$TETO" ] && echo 1 || echo 0)" \
+      "passaram $FORJADOS de $TOTAL com um IP forjado em cada pedido: a chave do limite é escolhida pelo cliente"
   done
-  if [ "$ACEITES" -gt "$TETO" ]; then
+  if [ "$ACEITES" -gt "$TETO" ] || [ "${FORJADOS:-0}" -gt "$TETO" ]; then
+    echo
+    echo '   Se forem os ACEITES a passar do teto, o número de saltos está abaixo da cadeia real e o limite'
+    echo '   é por proxy. Se forem os FORJADOS, está acima dela e o cliente escolhe o seu IP — pior.'
+    echo '   No caminho direto, a correção não é o número: é o segredo do proxy (ADR-0041), porque as duas'
+    echo '   cadeias têm comprimentos diferentes e um número só não serve as duas.'
     echo
     echo '   Para corrigir, meça a cadeia de proxies em vez de adivinhar o número (ADR-0032):'
     echo "     curl -sS -b <cookies de platform_admin> $FRONTEND/api/diagnostics/forwarding"

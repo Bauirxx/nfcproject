@@ -83,15 +83,30 @@ describe.runIf(hasAccounts)('Isolamento entre empresas (base de dados real)', ()
   let memberA = '';
   let memberB = '';
 
+  // Desde a 0013 (ADR-0036) o operador da plataforma **não** alcança `app.profiles` nem
+  // `app.contact_shares`: são dados privados do cliente. Criam-se e apagam-se no contexto da própria
+  // organização, como na aplicação — o que é, aliás, o que este ficheiro existe para verificar.
+  const comoEmpresa = (id: string) => ({ companyId: id, isPlatformAdmin: false });
+
   async function cleanupRows() {
+    for (const empresa of [A, B]) {
+      await database.withContext(comoEmpresa(empresa), async (db) => {
+        await db.query(`delete from app.contact_shares where company_id = $1`, [empresa]);
+      });
+    }
     await database.withContext(platform, async (db) => {
       await db.query(`delete from app.analytics_events where company_id in ($1, $2)`, [A, B]);
-      await db.query(`delete from app.contact_shares where company_id in ($1, $2)`, [A, B]);
       await db.query(`delete from app.cards where company_id in ($1, $2)`, [A, B]);
-      await db.query(`delete from app.profiles where company_id in ($1, $2)`, [A, B]);
-      // Os uploads e os membros espelhados saem em cascata / ficam sem empresa ao apagar as empresas.
-      await db.query(`delete from app.companies where id in ($1, $2)`, [A, B]);
     });
+    for (const empresa of [A, B]) {
+      await database.withContext(comoEmpresa(empresa), (db) =>
+        db.query(`delete from app.profiles where company_id = $1`, [empresa]),
+      );
+    }
+    // Os uploads e os membros espelhados saem em cascata / ficam sem empresa ao apagar as empresas.
+    await database.withContext(platform, (db) =>
+      db.query(`delete from app.companies where id in ($1, $2)`, [A, B]),
+    );
   }
 
   beforeAll(async () => {
@@ -102,22 +117,24 @@ describe.runIf(hasAccounts)('Isolamento entre empresas (base de dados real)', ()
     memberB = await accounts.create(`iso-b-${Date.now()}@exemplo.test`);
     await database.withContext(platform, async (db) => {
       await db.query(`insert into app.companies (id, name, contact_email) values ($1, 'ISO A', 'a@exemplo.test'), ($2, 'ISO B', 'b@exemplo.test')`, [A, B]);
+      // (os perfis entram a seguir, no contexto de cada organização)
       await db.query(
         `insert into app.users (id, email, role, company_id, status) values
            ($1, 'iso-a@exemplo.test', 'company_editor', $3, 'active'), ($2, 'iso-b@exemplo.test', 'company_editor', $4, 'active')`,
         [memberA, memberB, A, B],
       );
-      await db.query(`insert into app.profiles (id, company_id, slug, display_name) values
-        ('p_iso_a', $1, 'iso-perfil-a', 'Perfil A'), ('p_iso_b', $2, 'iso-perfil-b', 'Perfil B')`, [A, B]);
+    });
+    await database.withContext(comoEmpresa(A), (db) =>
+      db.query(`insert into app.profiles (id, company_id, slug, display_name) values ('p_iso_a', $1, 'iso-perfil-a', 'Perfil A')`, [A]),
+    );
+    await database.withContext(comoEmpresa(B), (db) =>
+      db.query(`insert into app.profiles (id, company_id, slug, display_name) values ('p_iso_b', $1, 'iso-perfil-b', 'Perfil B')`, [B]),
+    );
+    await database.withContext(platform, async (db) => {
       await db.query(`insert into app.cards (id, company_id, label, token, status, profile_id) values
         ('c_iso_a', $1, 'Cartão A', 'IsoCardAAAAAAAAAAAAAAA', 'active', 'p_iso_a'),
         ('c_iso_b', $2, 'Cartão B', 'IsoCardBBBBBBBBBBBBBBB', 'active', 'p_iso_b')`, [A, B]);
       await db.query(`insert into app.analytics_events (company_id, card_id, profile_id, type) values ($1, 'c_iso_b', 'p_iso_b', 'view')`, [B]);
-      await db.query(
-        `insert into app.contact_shares (company_id, profile_id, sender_user_id, channel, recipient_phone, recipient_masked)
-         values ($1, 'p_iso_b', $2, 'whatsapp', '+258841234567', '+258 ••• •• 67')`,
-        [B, memberB],
-      );
       await db.query(
         `insert into app.uploads (id, company_id, user_id, purpose, content_type, size, status, public_path) values
            ('f_iso_b_ready', $1, $2, 'profile_photo', 'image/webp', 100, 'ready', 'profile_photo/iso-b.webp'),
@@ -125,6 +142,13 @@ describe.runIf(hasAccounts)('Isolamento entre empresas (base de dados real)', ()
         [B, adminB.id],
       );
     });
+    await database.withContext(comoEmpresa(B), (db) =>
+      db.query(
+        `insert into app.contact_shares (company_id, profile_id, sender_user_id, channel, recipient_phone, recipient_masked)
+         values ($1, 'p_iso_b', $2, 'whatsapp', '+258841234567', '+258 ••• •• 67')`,
+        [B, memberB],
+      ),
+    );
   });
 
   afterAll(async () => {
@@ -142,17 +166,25 @@ describe.runIf(hasAccounts)('Isolamento entre empresas (base de dados real)', ()
     });
 
     it('a empresa B existe mesmo (o zero acima não é por falta de dados)', async () => {
-      const counts = await database.withContext(platform, (db) =>
+      // Os dados de operação conta-os o operador da plataforma; os dados privados do cliente conta-os a
+      // própria organização, porque desde a 0013 (ADR-0036) o operador não lhes chega — e é essa a regra que
+      // o pedido de evolução exige: «não deve possuir acesso indiscriminado aos dados privados dos clientes».
+      const operacao = await database.withContext(platform, (db) =>
         db.query<{ t: string; n: number }>(
-          `select 'profiles' t, count(*)::int n from app.profiles where company_id = $1
-           union all select 'cards', count(*)::int from app.cards where company_id = $1
+          `select 'cards' t, count(*)::int n from app.cards where company_id = $1
            union all select 'users', count(*)::int from app.users where company_id = $1
-           union all select 'contact_shares', count(*)::int from app.contact_shares where company_id = $1
            union all select 'uploads', count(*)::int from app.uploads where company_id = $1`,
           [B],
         ),
       );
-      expect(counts.rows.every((row) => row.n > 0)).toBe(true);
+      const privados = await database.withContext(comoEmpresa(B), (db) =>
+        db.query<{ t: string; n: number }>(
+          `select 'profiles' t, count(*)::int n from app.profiles where company_id = $1
+           union all select 'contact_shares', count(*)::int from app.contact_shares where company_id = $1`,
+          [B],
+        ),
+      );
+      expect([...operacao.rows, ...privados.rows].every((row) => row.n > 0)).toBe(true);
     });
 
     it('escritas da empresa A sobre linhas da B não afetam nada; inserir na B é recusado', async () => {
@@ -176,7 +208,8 @@ describe.runIf(hasAccounts)('Isolamento entre empresas (base de dados real)', ()
         database.withContext(contextA, (db) => db.query(`insert into app.companies (id, name, contact_email) values ('co_iso_x', 'X', 'x@exemplo.test')`)),
       ).rejects.toThrow(/row-level security/);
 
-      const intact = await database.withContext(platform, (db) =>
+      // Lido no contexto da própria B: o operador da plataforma já não alcança `app.profiles`.
+      const intact = await database.withContext(comoEmpresa(B), (db) =>
         db.query<{ name: string; status: string }>(
           `select p.display_name as name, c.status from app.profiles p join app.cards c on c.profile_id = p.id where p.id = 'p_iso_b'`,
         ),

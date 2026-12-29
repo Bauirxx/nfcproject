@@ -36,7 +36,7 @@ import { DatabaseService } from '../database/database.service';
 import { readAal, SupabaseAuthService } from '../supabase/supabase-auth.service';
 import { AuditService } from '../audit/audit.service';
 import { enforceRateLimit, FixedWindowRateLimiter } from '../common/rate-limiter';
-import { clientIp } from '../public/public.controller';
+import { clientIp } from '../common/client-ip';
 
 /** Tentativas de login por minuto, por IP e por email (CLAUDE.md, regra 1). */
 export const LOGIN_ATTEMPTS_PER_MINUTE = 5;
@@ -48,6 +48,8 @@ export class AuthController {
   private readonly loginAttempts = new FixedWindowRateLimiter(LOGIN_ATTEMPTS_PER_MINUTE, 60_000);
   private readonly recoverAttempts = new FixedWindowRateLimiter(LOGIN_ATTEMPTS_PER_MINUTE, 60_000);
   private readonly publicOrigin: string | null;
+  /** Segredo do proxy do Vercel (ADR-0041); `null` mantém o comportamento antigo. */
+  private readonly edgeSecret: string | null;
 
   constructor(
     @Inject(SupabaseAuthService) private readonly supabaseAuth: SupabaseAuthService,
@@ -59,6 +61,7 @@ export class AuthController {
   ) {
     this.secure = env.NODE_ENV !== 'development';
     this.publicOrigin = env.PUBLIC_APP_URL ?? null;
+    this.edgeSecret = env.EDGE_SHARED_SECRET ?? null;
   }
 
   /**
@@ -73,7 +76,7 @@ export class AuthController {
     @Req() req: Request,
   ): Promise<LoginResponse> {
     // 5 tentativas por minuto por IP e por email (regra 1); a mensagem é sempre genérica.
-    enforceRateLimit(this.loginAttempts, `ip:${clientIp(req)}`, res);
+    enforceRateLimit(this.loginAttempts, `ip:${clientIp(req, this.edgeSecret)}`, res);
     enforceRateLimit(this.loginAttempts, `email:${body.email.toLowerCase()}`, res);
     const result = await this.supabaseAuth.signIn(body.email, body.password);
     if (!result) {
@@ -138,7 +141,7 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<void> {
-    enforceRateLimit(this.recoverAttempts, `ip:${clientIp(req)}`, res);
+    enforceRateLimit(this.recoverAttempts, `ip:${clientIp(req, this.edgeSecret)}`, res);
     enforceRateLimit(this.recoverAttempts, `email:${body.email.toLowerCase()}`, res);
     await this.supabaseAuth.sendRecovery(body.email, this.publicOrigin ? `${this.publicOrigin}/definir-password` : null);
   }
@@ -155,7 +158,7 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<void> {
-    enforceRateLimit(this.recoverAttempts, `confirm:${clientIp(req)}`, res);
+    enforceRateLimit(this.recoverAttempts, `confirm:${clientIp(req, this.edgeSecret)}`, res);
     if (await isBreachedPassword(body.password)) {
       throw new UnprocessableEntityException({ error: { code: 'weak_password' } });
     }
@@ -188,7 +191,7 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<void> {
-    enforceRateLimit(this.recoverAttempts, `invite:${clientIp(req)}`, res);
+    enforceRateLimit(this.recoverAttempts, `invite:${clientIp(req, this.edgeSecret)}`, res);
     if (await isBreachedPassword(body.password)) {
       throw new UnprocessableEntityException({ error: { code: 'weak_password' } });
     }

@@ -18,6 +18,19 @@ describe('loadEnv', () => {
     expect(env.SUPABASE_URL).toBe('https://proj.supabase.co');
   });
 
+  it('aceita o segredo do proxy do Vercel e trata a ausência como «desligado»', () => {
+    expect(loadEnv({}).EDGE_SHARED_SECRET).toBeUndefined();
+    expect(loadEnv({ EDGE_SHARED_SECRET: 'a'.repeat(32) }).EDGE_SHARED_SECRET).toBe('a'.repeat(32));
+  });
+
+  it('recusa um segredo do proxy curto demais ou por resolver', () => {
+    // A Vercel envia o texto literal `$ORIGIN_SECRET` quando a variável referida no `transform` não existe
+    // no ambiente. Aceitá-lo seria tomar uma falha de configuração por um segredo (ADR-0041).
+    expect(() => loadEnv({ EDGE_SHARED_SECRET: 'curto' })).toThrow(/ambiente inválida/);
+    expect(() => loadEnv({ EDGE_SHARED_SECRET: '$ORIGIN_SECRET' })).toThrow(/ambiente inválida/);
+    expect(() => loadEnv({ EDGE_SHARED_SECRET: `$${'a'.repeat(40)}` })).toThrow(/ambiente inválida/);
+  });
+
   it('recusa valores inválidos', () => {
     expect(() => loadEnv({ NODE_ENV: 'staging' })).toThrow(/ambiente inválida/);
     expect(() => loadEnv({ PORT: '0' })).toThrow(/ambiente inválida/);

@@ -126,6 +126,25 @@ export const envSchema = z.object({
    * forjável.
    */
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(1),
+  /**
+   * Segredo partilhado com o proxy do Vercel (ADR-0041, T-BE-33). Quando está definido, um pedido que não o
+   * traga no cabeçalho `x-origin-secret` deixa de ter a sua cadeia `X-Forwarded-For` acreditada: o IP passa
+   * a ser o da ligação. Fecha a forjabilidade do caminho direto ao Render, que o `TRUST_PROXY_HOPS=4` deixa
+   * aberta por a cadeia honesta desse caminho ter 3 entradas e não 4.
+   *
+   * **Opcional de propósito**, para a activação ser gradual: sem ele nada muda. A ordem segura é pôr o
+   * segredo no Vercel primeiro e no Render depois — ao contrário, todo o tráfego do site passa a contar num
+   * cesto só até o Vercel começar a enviá-lo. Nunca ao contrário disso: não há ordem que quebre nada.
+   *
+   * Não começa por `$`: a Vercel, quando a variável referida num `transform` não existe no ambiente, envia
+   * o texto literal `$ORIGIN_SECRET` em vez do valor. Aceitar um segredo assim seria aceitar a falha de
+   * configuração como se fosse o segredo.
+   */
+  EDGE_SHARED_SECRET: z
+    .string()
+    .min(32, 'too_short')
+    .refine((v) => !v.startsWith('$'), { message: 'looks_like_unresolved_vercel_variable' })
+    .optional(),
   /** Origem pública do frontend (por exemplo https://nfc-business.vercel.app), usada no link do VCF. */
   PUBLIC_APP_URL: z
     .string()

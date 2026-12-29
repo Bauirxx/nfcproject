@@ -29,6 +29,38 @@ por isso para o browser tudo é a mesma origem e os cookies de sessão funcionam
 1. (Feito a 2026-11-18) O `vercel.json` aponta para `https://nfcproject-im6b.onrender.com`. Se o serviço do Render mudar de URL, troque-o aí.
 2. Faça commit e push dessa alteração.
 
+### 2.1 O segredo do proxy (ADR-0041) — **a ordem importa**
+
+O `/api/*` do `vercel.json` está em `routes` e não em `rewrites`, por uma razão só: **apenas `routes`
+suporta `transforms`**, e é um `transform` que põe o cabeçalho `x-origin-secret` em cada pedido
+reencaminhado. Os dois podem coexistir, e o resto do encaminhamento ficou onde estava.
+
+Para que serve: o backend consegue distinguir um pedido que entrou pelo site de um pedido feito diretamente
+a `nfcproject-im6b.onrender.com`. Sem essa distinção, quem chama a API diretamente **escolhe o seu próprio
+IP** e contorna todos os limites — medido a 2026-12-17: 25 pedidos forjados, 25 aceites.
+
+**Faça por esta ordem. Ao contrário não parte nada, mas põe todo o tráfego do site num cesto só até ao
+segundo passo.**
+
+1. **Vercel → Settings → Environment Variables.** Crie `ORIGIN_SECRET`, com o mesmo valor em Production e
+   Preview. Gere-o com `openssl rand -hex 32`. Não o escreva em lado nenhum do repositório.
+2. **Faça um Preview Deployment antes de produção** (push para um ramo que não seja o `main`), e confirme no
+   preview que o site abre, que o painel entra e que um cartão responde. Isto mexe no encaminhamento do
+   site: um erro aqui tira tudo do ar, e nem o `pnpm test` nem o stack em Docker o apanham, porque nenhum
+   dos dois tem o proxy do Vercel.
+3. **Promova para produção** e repita a confirmação.
+4. **Só então, Render → Environment:** crie `EDGE_SHARED_SECRET` com **o mesmo valor** e faça Manual Deploy.
+5. Confirme com `bash scripts/check-production.sh --rate-limits`. A verificação «um X-Forwarded-For forjado
+   não cria cestos novos» tem de passar **nos dois caminhos**. Enquanto o segredo não estiver nos dois
+   lados, ela falha no caminho direto — e é suposto falhar.
+
+**Se `ORIGIN_SECRET` não existir no ambiente do Vercel**, a Vercel envia o texto literal `$ORIGIN_SECRET`.
+O backend recusa esse valor no arranque e nunca o aceita como segredo; o efeito é o mesmo de não ter segredo
+nenhum, e o site continua a funcionar.
+
+**Para rodar o segredo:** ponha o valor novo no Vercel, confirme, e só depois no Render. Entre os dois
+passos o caminho do site fica com o limite global — degradado, nunca parado.
+
 ## 3. Frontend no Vercel
 
 1. Em [vercel.com](https://vercel.com), ligue o repositório do GitHub (**Add New… → Project**).
