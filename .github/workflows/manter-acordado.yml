@@ -1,0 +1,43 @@
+# Mantém a instância do Render acordada durante as horas em que os cartões são usados.
+#
+# PORQUÊ: no plano gratuito o Render adormece a instância ao fim de ~15 minutos sem pedidos, e o pedido
+# seguinte espera ~50 segundos pelo arranque. Um visitante que toca o telemóvel num cartão e fica meio
+# minuto a olhar para um ecrã branco desiste.
+#
+# ISTO NÃO É UMA CORREÇÃO, É UM PALIATIVO. O plano gratuito dá 750 horas de instância por mês. Manter a
+# instância acordada consome horas: as 17 horas por dia aqui configuradas dão cerca de 520 horas/mês, o que
+# deixa margem. Manter acordado 24 horas por dia daria ~730 e esgotaria praticamente a quota — e ultrapassar
+# a quota suspende o serviço até ao mês seguinte, que é uma avaria muito pior do que um arranque lento.
+# A solução verdadeira é o plano pago do Render, que não adormece.
+#
+# O GitHub desativa agendamentos em repositórios sem atividade durante 60 dias, e atrasa-os quando está com
+# carga: isto não é um relógio de precisão.
+name: Manter o backend acordado
+
+on:
+  schedule:
+    # A cada 10 minutos, das 04:00 às 20:59 UTC — ou seja, das 06:00 às 22:59 em Maputo (UTC+2).
+    - cron: '*/10 4-20 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: manter-acordado
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    name: Pedido ao /api/health
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # Sem checkout: este job não precisa do código. Vai direto ao backend, não pelo Vercel, para não gastar
+      # tráfego do frontend. O `--max-time 90` cobre o arranque a frio, que é precisamente o caso em que o
+      # pedido demora; `--retry` cobre um arranque mais lento do que isso.
+      - name: Acordar a instância
+        run: |
+          curl --silent --show-error --fail \
+               --max-time 90 --retry 2 --retry-delay 30 --retry-all-errors \
+               --output /dev/null --write-out 'health: %{http_code} em %{time_total}s\n' \
+               https://nfcproject-im6b.onrender.com/api/health
