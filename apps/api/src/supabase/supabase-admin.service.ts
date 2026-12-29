@@ -8,6 +8,13 @@ import { ENV, type Env } from '../config/env';
 
 export type InviteResult = { status: 'invited'; userId: string } | { status: 'already_exists' };
 
+/**
+ * Reenvio de um convite (T-BE-41). `already_active` é a conta que já foi aceite — o Supabase recusa
+ * convidar quem já confirmou o email —, e `too_soon` é o limite do próprio Supabase entre dois envios
+ * para o mesmo endereço, que não é nosso e por isso não o podemos encurtar.
+ */
+export type ResendResult = { status: 'sent' } | { status: 'already_active' } | { status: 'too_soon' };
+
 @Injectable()
 export class SupabaseAdminService {
   private readonly logger = new Logger('SupabaseAdmin');
@@ -68,6 +75,26 @@ export class SupabaseAdminService {
     }
     await this.setRole(data.user.id, role, companyId);
     return { status: 'invited', userId: data.user.id };
+  }
+
+  /**
+   * Reenvia o convite ao mesmo endereço (T-BE-41). O GoTrue, ao convidar um endereço que já existe mas
+   * **ainda não confirmou**, reemite o link e volta a enviar o email — medido a 2026-12-29 contra o GoTrue
+   * do stack local: a segunda chamada devolve 200 com o mesmo `id` e um `confirmation_sent_at` novo. É por
+   * isso que o reenvio é a mesma chamada e não uma operação à parte.
+   *
+   * Ao contrário do `invite()`, **não toca no papel nem na empresa**: reenviar é repetir o email, não
+   * reconfigurar a conta. Quem já aceitou o convite dá `already_active`, porque aí o Supabase recusa.
+   */
+  async resendInvite(email: string, redirectTo: string | null): Promise<ResendResult> {
+    const admin = this.admin();
+    const { error } = await admin.auth.admin.inviteUserByEmail(email, redirectTo ? { redirectTo } : undefined);
+    if (!error) return { status: 'sent' };
+    const code = (error as { code?: string }).code;
+    if (code === 'email_exists' || error.status === 422) return { status: 'already_active' };
+    if (code === 'over_email_send_rate_limit' || error.status === 429) return { status: 'too_soon' };
+    this.logger.error(`Reenvio do convite falhou: ${error.message}`);
+    throw new ServiceUnavailableException({ error: { code: 'invites_unavailable' } });
   }
 
   /** Papel e empresa no `app_metadata` (lidos em cada sessão; o cliente não os pode alterar). */

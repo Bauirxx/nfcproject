@@ -17,7 +17,13 @@ import { errorMessage } from '@/shared/i18n/errors';
 import { memberRoleLabels, memberStatusLabels, memberTexts } from '@/shared/i18n/panel/members';
 import { useDocumentTitle } from '@/shared/hooks/use-document-title';
 import { InviteMemberDialog } from './invite-member-dialog';
-import { useMembersQuery, useRemoveMember, useResetMemberMfa, useUpdateMemberRole } from './queries';
+import {
+  useMembersQuery,
+  useRemoveMember,
+  useResendMemberInvite,
+  useResetMemberMfa,
+  useUpdateMemberRole,
+} from './queries';
 
 export function MembersPage() {
   useDocumentTitle(memberTexts.title);
@@ -26,6 +32,7 @@ export function MembersPage() {
   const updateRole = useUpdateMemberRole();
   const remove = useRemoveMember();
   const resetMfa = useResetMemberMfa();
+  const resendInvite = useResendMemberInvite();
   const [inviteOpen, setInviteOpen] = useState(false);
   const [removing, setRemoving] = useState<Member | null>(null);
   const [resettingMfa, setResettingMfa] = useState<Member | null>(null);
@@ -35,6 +42,17 @@ export function MembersPage() {
       { id: member.id, role },
       { onSuccess: () => toast.success(memberTexts.roleChanged) },
     );
+  }
+
+  /**
+   * Reenvio do convite (T-BE-41). Sem diálogo de confirmação: repetir um email que a pessoa já estava à
+   * espera não desfaz nada nem é destrutivo, ao contrário de repor o MFA ou remover o membro.
+   */
+  function resend(member: Member) {
+    resendInvite.mutate(member.id, {
+      onSuccess: () => toast.success(memberTexts.resendInvite.sent),
+      onError: (error) => toast.error(errorMessage(error)),
+    });
   }
 
   function openResetMfa(member: Member) {
@@ -131,6 +149,17 @@ export function MembersPage() {
                   </Td>
                   <Td className="text-right">
                     <div className="flex justify-end gap-1">
+                      {/* Só para quem ainda não aceitou: a conta ativa usa a recuperação de palavra-passe. */}
+                      {member.status === 'invited' ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={resendInvite.isPending}
+                          onClick={() => resend(member)}
+                        >
+                          {memberTexts.resendInvite.action}
+                        </Button>
+                      ) : null}
                       {/* O próprio não se repõe: se perder o segundo fator, é o administrador da plataforma que o repõe. */}
                       <Button
                         variant="ghost"

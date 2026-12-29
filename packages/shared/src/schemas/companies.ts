@@ -135,3 +135,11 @@ export type MemberUpdateRequest = z.infer<typeof memberUpdateRequestSchema>;
  */
 export const adminMfaResetRequestSchema = z.object({ email: emailSchema });
 export type AdminMfaResetRequest = z.infer<typeof adminMfaResetRequestSchema>;
+
+/**
+ * Resposta do reenvio do convite do administrador de um cliente (T-BE-41). Só a contagem: o operador da
+ * plataforma não gere as listas de membros dos clientes (ADR-0036) e não precisa de saber a quem foi, porque
+ * foi ele que escreveu o endereço ao criar o cliente.
+ */
+export const inviteResendResultSchema = z.object({ sent: z.number().int().positive() });
+export type InviteResendResult = z.infer<typeof inviteResendResultSchema>;

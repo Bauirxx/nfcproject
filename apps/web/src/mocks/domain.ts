@@ -153,6 +153,20 @@ export function emailTaken(db: MockDb, email: string): boolean {
 }
 
 /** Cria a conta convidada e o link de convite (o email não é simulado). A conta só fica ativa em `invite/accept`. */
+/**
+ * Reemite o link de convite de quem ainda não o aceitou (T-BE-41). O link antigo deixa de servir, como no
+ * Supabase: um convite é de uso único e reenviar gera outro.
+ */
+export function reissueInvite(db: MockDb, userId: string): void {
+  for (const [token, entry] of Object.entries(db.inviteTokens)) {
+    if (entry.userId === userId) delete db.inviteTokens[token];
+  }
+  db.inviteTokens[randomToken(24)] = {
+    userId,
+    expiresAt: new Date(Date.now() + INVITE_TTL_MS).toISOString(),
+  };
+}
+
 export function inviteUser(db: MockDb, email: string, role: MemberRole, companyId: string): DbUser & { role: MemberRole } {
   const user: DbUser & { role: MemberRole } = {
     id: nextId('u'),

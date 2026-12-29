@@ -23,6 +23,8 @@ export const endpoints = {
   companies: {
     list: '/api/companies',
     one: (companyId: string) => `/api/companies/${id(companyId)}`,
+    /** Reenvio do convite ao administrador do cliente, ainda por aceitar (platform_admin, T-BE-41). */
+    adminInvite: (companyId: string) => `/api/companies/${id(companyId)}/admin-invite`,
   },
   members: {
     list: '/api/members',
@@ -31,6 +33,8 @@ export const endpoints = {
     mfaReset: (memberId: string) => `/api/members/${id(memberId)}/mfa-reset`,
     /** Reposição do MFA de um administrador de empresa, por email (platform_admin, ADR-0023). */
     adminMfaReset: '/api/members/admin-mfa-reset',
+    /** Reenvio do convite a um membro que ainda não o aceitou (T-BE-41). */
+    resendInvite: (memberId: string) => `/api/members/${id(memberId)}/invite`,
   },
   cards: {
     list: '/api/cards',

@@ -119,3 +119,20 @@ disso não melhora nada: troca um limite por uma recusa.
 
 A ordem é: domínio → verificar no Resend → publicar SPF, DKIM e DMARC → só então apontar o SMTP do
 Supabase para cá.
+
+## 5. Reenviar um convite que se perdeu
+
+Desde a T-BE-41 (ADR-0043) não é preciso apagar ninguém para repetir um convite:
+
+- **Lista de membros** (`company_admin`): botão **Reenviar convite**, na linha de quem ainda não aceitou.
+- **Lista de clientes** (`platform_admin`): link **Reenviar convite**, que reenvia aos administradores
+  daquele cliente que ainda não aceitaram.
+
+Duas coisas a saber antes de usar:
+
+1. **O reenvio não corrige um link errado.** Enquanto o **Site URL** apontar para `localhost`, o convite
+   reenviado aterra exatamente no mesmo sítio. Primeiro a secção 1 deste documento, depois o reenvio.
+2. **O Supabase não deixa enviar dois emails seguidos para o mesmo endereço** (cerca de um minuto entre
+   eles). Nessa altura a interface diz «Já foi enviado um convite para este endereço há pouco tempo» — não
+   é um erro da plataforma, é o limite de quem envia. Com o plano gratuito há também um limite por hora,
+   que é mais um motivo para a secção 4.

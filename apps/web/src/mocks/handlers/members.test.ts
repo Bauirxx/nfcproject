@@ -197,3 +197,33 @@ describe('DELETE /api/members/:id', () => {
     expect(getDb().users.some((user) => user.id === 'u_rita')).toBe(true);
   });
 });
+
+// T-BE-41: reenvio do convite. O link antigo é substituído, como no Supabase.
+describe('POST /api/members/:id/invite', () => {
+  it('reemite o link de quem ainda não aceitou e regista na auditoria', async () => {
+    signIn('u_ana');
+    const antes = Object.entries(getDb().inviteTokens).find(([, entry]) => entry.userId === 'u_convidado')?.[0];
+    const response = await api('POST', '/api/members/u_convidado/invite');
+    expect(response.status).toBe(200);
+    expect(await readJson<Member>(response)).toMatchObject({ email: 'convidado@acme.test', status: 'invited' });
+
+    const depois = Object.entries(getDb().inviteTokens).find(([, entry]) => entry.userId === 'u_convidado')?.[0];
+    expect(depois).toBeDefined();
+    expect(depois).not.toBe(antes);
+    expect(getDb().audit[0]).toMatchObject({ action: 'member.invited', target: 'convidado@acme.test' });
+  });
+
+  it('membro já ativo: 409 member_already_active', async () => {
+    signIn('u_ana');
+    const response = await api('POST', '/api/members/u_edu/invite');
+    expect(response.status).toBe(409);
+    expect(await errorCode(response)).toBe('member_already_active');
+  });
+
+  it('membro de outra empresa: 404, e quem não gere membros não passa', async () => {
+    signIn('u_ana');
+    expect((await api('POST', '/api/members/u_nelson/invite')).status).toBe(404);
+    signIn('u_edu');
+    expect((await api('POST', '/api/members/u_convidado/invite')).status).toBe(403);
+  });
+});

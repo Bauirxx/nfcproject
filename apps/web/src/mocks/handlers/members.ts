@@ -8,7 +8,7 @@ import {
   type Member,
 } from '@nfc-business/shared/schemas';
 import type { DbUser, MockDb } from '../db';
-import { emailTaken, endSessions, inviteUser, recordAudit } from '../domain';
+import { emailTaken, endSessions, inviteUser, recordAudit, reissueInvite } from '../domain';
 import { fail, json, noContent, readBody, requireCompany, requirePermission, route } from './http';
 
 interface DbMember extends DbUser {
@@ -99,6 +99,20 @@ export const memberHandlers: HttpHandler[] = [
     resetMfa(db, target);
     recordAudit(db, actor, 'member.mfa_reset', target.email);
     return noContent();
+  }),
+
+  /**
+   * Reenvio do convite a um membro que ainda não o aceitou (T-BE-41). Quem já aceitou não é reconvidado: o
+   * convite é um link de uso único para definir a palavra-passe, e reemiti-lo a uma conta em uso seria uma
+   * reposição sem as defesas da recuperação.
+   */
+  route('post', '/api/members/:id/invite', ({ db, param }) => {
+    const actor = requirePermission(db, 'members.manage');
+    const member = memberOr404(db, requireCompany(actor), param('id'));
+    if (member.status !== 'invited') fail(409, 'member_already_active');
+    reissueInvite(db, member.id);
+    recordAudit(db, actor, 'member.invited', member.email);
+    return json(toMember(member));
   }),
 
   // Reposição do MFA de um membro da empresa da sessão (company_admin). O próprio não se repõe.

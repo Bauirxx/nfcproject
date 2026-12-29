@@ -53,6 +53,12 @@ const byCode: Record<string, string> = {
   /** T-BE-32: faturação. */
   invoice_has_payments: 'Esta fatura já tem pagamentos registados e não pode ser cancelada.',
   invoice_cancelled: 'Esta fatura está cancelada; não se registam pagamentos nela.',
+  /** T-BE-41: reenvio de convites. */
+  member_already_active:
+    'Esta pessoa já aceitou o convite e tem conta ativa. Se perdeu a palavra-passe, use a recuperação no início de sessão.',
+  invite_too_soon:
+    'Já foi enviado um convite para este endereço há pouco tempo. Espere um minuto e tente de novo.',
+  no_pending_invites: 'Este cliente não tem nenhum convite de administrador por aceitar.',
   csrf_invalid: 'O pedido não pôde ser validado. Atualize a página e tente novamente.',
 };
 

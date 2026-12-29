@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   companyListSchema,
   companySchema,
+  inviteResendResultSchema,
   type CompanyCreateRequest,
   type CompanyUpdateRequest,
 } from '@nfc-business/shared/schemas';
@@ -40,6 +41,18 @@ export function useResetAdminMfa() {
     meta: { inlineError: true },
     mutationFn: (email: string) =>
       apiFetch(endpoints.members.adminMfaReset, { method: 'POST', body: { email } }),
+  });
+}
+
+/**
+ * Reenvia o convite ao administrador de um cliente que ainda não o aceitou (T-BE-41). Devolve quantos foram
+ * reenviados; o erro aparece junto da ação (nenhum por aceitar, ou cedo demais para o Supabase enviar outro).
+ */
+export function useResendAdminInvite() {
+  return useMutation({
+    meta: { inlineError: true },
+    mutationFn: (companyId: string) =>
+      apiParsed(inviteResendResultSchema, endpoints.companies.adminInvite(companyId), { method: 'POST' }),
   });
 }
 

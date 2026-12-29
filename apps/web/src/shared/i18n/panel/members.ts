@@ -36,6 +36,11 @@ export const memberTexts = {
     sent: 'Convite enviado.',
   },
   roleChanged: 'Papel atualizado.',
+  resendInvite: {
+    action: 'Reenviar convite',
+    sent: 'Convite reenviado.',
+    hint: 'Só para quem ainda não aceitou o convite.',
+  },
   resetMfa: {
     action: 'Repor MFA',
     title: 'Repor a verificação em dois passos?',

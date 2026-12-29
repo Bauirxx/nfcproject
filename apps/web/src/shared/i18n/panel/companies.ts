@@ -61,6 +61,10 @@ export const companyTexts = {
     title: 'Ainda não há clientes',
     description: 'Crie o primeiro cliente e convide o seu administrador.',
   },
+  resendAdminInvite: {
+    action: 'Reenviar convite',
+    done: (sent: number) => (sent === 1 ? 'Convite reenviado.' : `${sent} convites reenviados.`),
+  },
   resetAdminMfa: {
     button: 'Repor MFA de um administrador',
     title: 'Repor o MFA de um administrador',

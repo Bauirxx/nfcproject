@@ -84,6 +84,53 @@ export class MembersService {
   }
 
   /**
+   * Reenvia o convite a um membro que ainda não o aceitou (T-BE-41). Um convite que se perdeu, que caiu no
+   * spam ou que aterrou no endereço errado por causa do Site URL do Supabase deixava a conta num beco: não
+   * havia forma de repetir o email, e convidar outra vez o mesmo endereço dava 409 `already_member`.
+   *
+   * Quem já tem a conta ativa **não** é reconvidado: o convite é um link de uso único para definir a
+   * palavra-passe, e reemiti-lo a uma conta em uso seria um caminho de reposição sem as defesas da
+   * recuperação (regra 1). Quem já entrou usa a recuperação de palavra-passe.
+   *
+   * Devolve o membro tal como está: o reenvio não muda papel, empresa nem estado.
+   */
+  async resendInvite(db: Queryable, companyId: string, id: string): Promise<Member> {
+    const row = await this.memberOr404(db, companyId, id);
+    if (row.status !== 'invited') throw new ConflictException({ error: { code: 'member_already_active' } });
+    const result = await this.admin.resendInvite(row.email, this.inviteRedirect);
+    if (result.status === 'already_active') throw new ConflictException({ error: { code: 'member_already_active' } });
+    if (result.status === 'too_soon') throw new ConflictException({ error: { code: 'invite_too_soon' } });
+    return toMember(row);
+  }
+
+  /**
+   * Reenvia o convite aos administradores de uma empresa que ainda não o aceitaram (T-BE-41). É o caminho do
+   * `platform_admin`, que cria o cliente e convida o primeiro administrador dele mas **não** gere listas de
+   * membros: por isso recebe só a contagem do que foi reenviado, e nunca a lista de quem são.
+   *
+   * Zero por reenviar é 409 e não 204: um 204 aqui dizia «feito» a quem não enviou email nenhum.
+   */
+  async resendCompanyAdminInvites(db: Queryable, companyId: string): Promise<number> {
+    const result = await db.query<{ email: string }>(
+      `select email from app.users where company_id = $1 and role = 'company_admin' and status = 'invited'
+        order by created_at`,
+      [companyId],
+    );
+    if (result.rows.length === 0) throw new ConflictException({ error: { code: 'no_pending_invites' } });
+    let enviados = 0;
+    let demasiadoCedo = false;
+    for (const row of result.rows) {
+      const sent = await this.admin.resendInvite(row.email, this.inviteRedirect);
+      if (sent.status === 'sent') enviados += 1;
+      if (sent.status === 'too_soon') demasiadoCedo = true;
+    }
+    // Nenhum enviado e pelo menos um travado pelo limite do Supabase: é essa a razão, e diz-se.
+    if (enviados === 0 && demasiadoCedo) throw new ConflictException({ error: { code: 'invite_too_soon' } });
+    if (enviados === 0) throw new ConflictException({ error: { code: 'member_already_active' } });
+    return enviados;
+  }
+
+  /**
    * Apaga os fatores MFA verificados do utilizador (ADR-0023). O Supabase termina todas as sessões ativas ao
    * apagar um fator verificado; além disso, um papel que exige MFA fica obrigado a configurá-lo no próximo
    * login (`mfaSetupRequired` no guard). Sem nenhum fator verificado não há nada a repor: 409.

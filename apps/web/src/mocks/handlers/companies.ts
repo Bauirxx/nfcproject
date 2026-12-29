@@ -3,7 +3,7 @@ import type { HttpHandler } from 'msw';
 import { SERVICES } from '@nfc-business/shared/constants';
 import { companyCreateRequestSchema, companyUpdateRequestSchema, type Company } from '@nfc-business/shared/schemas';
 import { nextId, type DbCompany, type MockDb } from '../db';
-import { emailTaken, inviteUser, isoNow, recordAudit } from '../domain';
+import { emailTaken, inviteUser, isoNow, recordAudit, reissueInvite } from '../domain';
 import { fail, json, readBody, requirePermission, route } from './http';
 import { consumeUpload } from './uploads';
 
@@ -61,6 +61,22 @@ export const companyHandlers: HttpHandler[] = [
     recordAudit(db, actor, 'company.created', company.name, company.id);
     recordAudit(db, actor, 'member.invited', adminEmail, company.id);
     return json(toCompany(db, company), 201);
+  }),
+
+  /**
+   * Reenvio do convite ao administrador do cliente, ainda por aceitar (T-BE-41). Devolve só a contagem: o
+   * operador da plataforma não gere as listas de membros dos clientes (ADR-0036).
+   */
+  route('post', '/api/companies/:id/admin-invite', ({ db, param }) => {
+    const actor = requirePermission(db, 'companies.manage');
+    const company = companyOr404(db, param('id'));
+    const pendentes = db.users.filter(
+      (user) => user.companyId === company.id && user.role === 'company_admin' && user.status === 'invited',
+    );
+    if (pendentes.length === 0) fail(409, 'no_pending_invites');
+    for (const pendente of pendentes) reissueInvite(db, pendente.id);
+    recordAudit(db, actor, 'member.invited', company.contactEmail);
+    return json({ sent: pendentes.length });
   }),
 
   route('get', '/api/companies/:id', ({ db, param }) => {

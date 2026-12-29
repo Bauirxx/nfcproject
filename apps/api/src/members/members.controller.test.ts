@@ -7,7 +7,7 @@ import type { SessionUser } from '../common/session-user';
 import { loadEnv } from '../config/env';
 import type { DatabaseService, Queryable } from '../database/database.service';
 import type { SupabaseAdminService } from '../supabase/supabase-admin.service';
-import { MembersController } from './members.controller';
+import { MembersController, RESENDS_PER_MEMBER_PER_HOUR } from './members.controller';
 import { MembersService, type MemberRow } from './members.service';
 import { SERVICES } from '@nfc-business/shared/constants';
 
@@ -45,8 +45,12 @@ const platformAdmin: SessionUser = {
   mfaRequired: true,
 };
 
+/** O limitador precisa de uma resposta para pôr o `Retry-After` (ADR-0004). */
+const res = () => ({ setHeader: vi.fn() }) as unknown as import('express').Response;
+
 interface SetupOptions {
   inviteResult?: Awaited<ReturnType<SupabaseAdminService['invite']>>;
+  resendResult?: Awaited<ReturnType<SupabaseAdminService['resendInvite']>>;
   rows?: MemberRow[];
   failInsert?: boolean;
   factors?: { id: string; status: string }[];
@@ -57,6 +61,7 @@ interface SetupOptions {
 function setup(options: SetupOptions = {}) {
   const adminService = {
     invite: vi.fn(async () => options.inviteResult ?? { status: 'invited', userId: 'u-2' }),
+    resendInvite: vi.fn(async () => options.resendResult ?? { status: 'sent' }),
     setRole: vi.fn(async () => undefined),
     deleteUser: vi.fn(async () => undefined),
     listMfaFactors: vi.fn(async () => options.factors ?? [{ id: 'f-1', status: 'verified' }]),
@@ -125,6 +130,67 @@ describe('MembersController', () => {
     const { controller, adminService } = setup({ failInsert: true });
     await expect(controller.invite({ email: 'x@acme.test', role: 'profile_owner' }, req())).rejects.toThrow('falha');
     expect(adminService.deleteUser).toHaveBeenCalledWith('u-2');
+  });
+
+  // T-BE-41: o convite que se perdeu deixava a conta num beco — convidar outra vez dava 409 `already_member`.
+  describe('reenvio do convite', () => {
+    it('reenvia a quem ainda não aceitou, sem tocar no papel nem na empresa, e audita como reenvio', async () => {
+      const { controller, adminService, audit } = setup({ rows: [row()] });
+      const member = await controller.resendInvite('u-2', req(), res());
+      expect(memberSchema.safeParse(member).success).toBe(true);
+      expect(adminService.resendInvite).toHaveBeenCalledWith('novo@acme.test', 'https://app.exemplo.com/convite');
+      // Reenviar é repetir o email, não reconfigurar a conta.
+      expect(adminService.setRole).not.toHaveBeenCalled();
+      expect(audit.record).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'member.invited', metadata: { resent: true } }),
+      );
+    });
+
+    it('membro já ativo: 409 e o Supabase nem é chamado', async () => {
+      const { controller, adminService, audit } = setup({ rows: [row({ status: 'active' })] });
+      await expect(controller.resendInvite('u-2', req(), res())).rejects.toMatchObject({
+        response: { error: { code: 'member_already_active' } },
+      });
+      expect(adminService.resendInvite).not.toHaveBeenCalled();
+      expect(audit.record).not.toHaveBeenCalled();
+    });
+
+    // O espelho pode dizer `invited` e a conta já ter sido confirmada: quem decide é o Supabase.
+    it('conta já confirmada no Supabase: 409 member_already_active', async () => {
+      const { controller } = setup({ rows: [row()], resendResult: { status: 'already_active' } });
+      await expect(controller.resendInvite('u-2', req(), res())).rejects.toMatchObject({
+        response: { error: { code: 'member_already_active' } },
+      });
+    });
+
+    it('limite do próprio Supabase entre dois emails: 409 invite_too_soon', async () => {
+      const { controller } = setup({ rows: [row()], resendResult: { status: 'too_soon' } });
+      await expect(controller.resendInvite('u-2', req(), res())).rejects.toMatchObject({
+        response: { error: { code: 'invite_too_soon' } },
+      });
+    });
+
+    it('membro de outra empresa: 404, como qualquer recurso alheio', async () => {
+      const { controller, adminService } = setup({ rows: [] });
+      await expect(controller.resendInvite('u-de-outra-empresa', req(), res())).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(adminService.resendInvite).not.toHaveBeenCalled();
+    });
+
+    it('ao quarto reenvio do mesmo membro na mesma hora: 429 com Retry-After', async () => {
+      const { controller, adminService } = setup({ rows: [row()] });
+      const resposta = res();
+      for (let i = 0; i < RESENDS_PER_MEMBER_PER_HOUR; i += 1) {
+        await controller.resendInvite('u-2', req(), resposta);
+      }
+      await expect(controller.resendInvite('u-2', req(), resposta)).rejects.toMatchObject({
+        response: { error: { code: 'rate_limited' } },
+      });
+      expect(resposta.setHeader).toHaveBeenCalledWith('Retry-After', expect.any(String));
+      // O quarto não chegou a sair: o limite é nosso e corre antes de falarmos com o Supabase.
+      expect(adminService.resendInvite).toHaveBeenCalledTimes(RESENDS_PER_MEMBER_PER_HOUR);
+    });
   });
 
   it('o próprio não muda o papel nem se remove; membro de outra empresa dá 404', async () => {

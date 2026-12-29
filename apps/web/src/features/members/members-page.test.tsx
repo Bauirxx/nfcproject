@@ -56,6 +56,28 @@ describe('MembersPage', () => {
     expect(await screen.findByText('nova.pessoa@acme.test')).toBeInTheDocument();
   });
 
+  // T-BE-41: o convite perdido deixava a conta num beco — não havia forma de repetir o email.
+  it('reenvia o convite a quem ainda não aceitou', async () => {
+    const user = userEvent.setup();
+    renderApp({ route: '/painel/membros', as: 'u_ana' });
+    await screen.findByText('convidado@acme.test');
+
+    const row = rowOf('convidado@acme.test');
+    const antes = Object.keys(getDb().inviteTokens).length;
+    await user.click(within(row).getByRole('button', { name: 'Reenviar convite' }));
+
+    expect(await screen.findByText('Convite reenviado.')).toBeInTheDocument();
+    // O link antigo deixa de servir e nasce outro: um convite é de uso único.
+    expect(Object.keys(getDb().inviteTokens).length).toBe(antes);
+  });
+
+  it('não oferece o reenvio a quem já tem a conta ativa', async () => {
+    renderApp({ route: '/painel/membros', as: 'u_ana' });
+    await screen.findByText('edu.editor@acme.test');
+    const ativo = rowOf('edu.editor@acme.test');
+    expect(within(ativo).queryByRole('button', { name: 'Reenviar convite' })).toBeNull();
+  });
+
   it('repõe o MFA de um membro após confirmação', async () => {
     const user = userEvent.setup();
     renderApp({ route: '/painel/membros', as: 'u_ana' });

@@ -44,6 +44,21 @@ export function useResetMemberMfa() {
   });
 }
 
+/**
+ * Reenvia o convite a um membro que ainda não o aceitou (T-BE-41). Invalida a lista na mesma: o estado não
+ * muda, mas a leitura confirma que o membro continua por aceitar e não foi aceite entretanto noutro
+ * separador.
+ */
+export function useResendMemberInvite() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    // O erro aparece junto da linha (já ativo, ou cedo demais para o Supabase voltar a enviar).
+    meta: { inlineError: true },
+    mutationFn: (id: string) => apiParsed(memberSchema, endpoints.members.resendInvite(id), { method: 'POST' }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: memberKeys.all }),
+  });
+}
+
 export function useRemoveMember() {
   const queryClient = useQueryClient();
   return useMutation({

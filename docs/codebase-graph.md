@@ -257,6 +257,8 @@ Estado do contrato segundo o ADR-0004. Todos têm handler e testes na API simula
 | `GET /api/leads`, `PATCH`/`DELETE /api/leads/:id` | Confirmado | `leads.ts` | `leadPageSchema`, `leadListQuerySchema`, `leadStatusRequestSchema` | leads, digital_profiles, audit_logs | leads |
 | `GET`/`POST /api/custom-domains`, `POST /api/custom-domains/:id/verify`, `DELETE /api/custom-domains/:id` | Confirmado | `domains.ts` | `customDomain*Schema` | custom_domains, audit_logs | domains |
 | `GET`/`POST /api/invoices`, `GET /api/invoices/:id`, `POST /api/invoices/:id/{payments,cancel}` | Confirmado | `billing.ts` | `invoice*Schema`, `paymentCreateRequestSchema` | invoices, payments, companies, audit_logs | billing |
+| `POST /api/members/:id/invite` | Confirmado | `members.ts` | — (sem corpo; devolve `memberSchema`) | users | members |
+| `POST /api/companies/:id/admin-invite` | Confirmado | `companies.ts` | `inviteResendResultSchema` | users, companies, audit_logs | companies, members |
 | `GET /api/invoices/:id/pdf` | Confirmado | — (descarga direta, sem contrato Zod: o corpo são bytes) | nenhum | invoices, payments, companies | billing |
 | `GET /api/analytics/summary` | Confirmado | `analytics.ts` | `analyticsQuerySchema`, `analyticsSummarySchema` | analytics_events, nfc_cards, companies | dashboard, analytics |
 | `GET /api/diagnostics/forwarding` | Confirmado | — (não há cliente: é uma ferramenta de operação) | — (resposta própria, `ForwardingChain`) | nenhuma | diagnostics |

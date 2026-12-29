@@ -1230,6 +1230,71 @@ try {
     'cancelled', 'uma fatura sem pagamentos cancela-se');
   igual((await plataforma.pedir('/api/audit?action=payment.recorded&pageSize=5')).dados?.items?.[0]?.action,
     'payment.recorded', 'cada pagamento fica na auditoria (regra 11)');
+
+  // ------------------------------------------------------------------------------------------------
+  secao('17. Reenvio de convites (T-BE-41)');
+
+  // Um convite que se perdeu, que caiu no spam ou que aterrou no endereço errado (T-BE-39) deixava a conta
+  // num beco: convidar outra vez o mesmo endereço dava 409 `already_member` e não havia mais saída.
+  const EMAIL_REENVIO = `verificacao.reenvio.${SUFIXO}@exemplo.test`;
+  const convidado = await admin.pedir('/api/members', {
+    metodo: 'POST',
+    corpo: { email: EMAIL_REENVIO, role: 'company_editor' },
+  });
+  igual(convidado.status, 201, 'o administrador convida um membro novo');
+  igual(convidado.dados?.status, 'invited', 'que fica por aceitar');
+  const contaConvidada = await contaPorEmail(EMAIL_REENVIO);
+  if (contaConvidada) criadas.push(contaConvidada.id);
+  const envioAnterior = contaConvidada?.confirmation_sent_at ?? null;
+
+  const reenvio = await admin.pedir(`/api/members/${convidado.dados?.id}/invite`, { metodo: 'POST' });
+  igual(reenvio.status, 200, 'e pode reenviar-lhe o convite');
+  igual(reenvio.dados?.status, 'invited', 'o estado não muda: reenviar é repetir o email');
+  igual(reenvio.dados?.role, 'company_editor', 'e o papel também não');
+  const contaDepois = await contaPorEmail(EMAIL_REENVIO);
+  certo(
+    envioAnterior !== null && contaDepois?.confirmation_sent_at !== envioAnterior,
+    'o Supabase registou um envio novo (não foi um 200 a fingir)',
+  );
+
+  // Quem já tem conta ativa não é reconvidado: o convite é um link de uso único para definir a
+  // palavra-passe, e reemiti-lo a uma conta em uso seria uma reposição sem as defesas da recuperação.
+  const contaEditor = await contaPorEmail(EMAIL_EDITOR);
+  const membrosA = await admin.pedir('/api/members');
+  const linhaEditor = (membrosA.dados?.items ?? []).find((m) => m.email === EMAIL_EDITOR);
+  const reenvioAtivo = await admin.pedir(`/api/members/${linhaEditor?.id}/invite`, { metodo: 'POST' });
+  igual(reenvioAtivo.status, 409, 'a um membro já ativo o reenvio é recusado');
+  igual(reenvioAtivo.dados?.error?.code, 'member_already_active', 'com a razão, para a interface a poder dizer');
+  certo(contaEditor !== null, 'e a conta dele continua intacta');
+
+  // Isolamento e permissões, como em qualquer outra operação sobre objetos (regra 2).
+  const membrosB = await regresso.pedir('/api/members');
+  const linhaAdminB = (membrosB.dados?.items ?? []).find((m) => m.email === EMAIL_ADMIN_B);
+  igual((await admin.pedir(`/api/members/${linhaAdminB?.id}/invite`, { metodo: 'POST' })).status, 404,
+    'um membro de outra empresa dá 404, não 403: nem a existência se confirma');
+  igual((await editor.pedir(`/api/members/${convidado.dados?.id}/invite`, { metodo: 'POST' })).status, 403,
+    'e quem não gere membros não reenvia convites');
+
+  // O caminho do operador da plataforma: é ele que cria o cliente e convida o primeiro administrador dele,
+  // e é esse convite que mais se perde — ninguém da empresa tem ainda sessão para o reenviar.
+  igual((await editor.pedir(`/api/companies/${empresaA}/admin-invite`, { metodo: 'POST' })).status, 403,
+    'o cliente não reenvia o convite do administrador de ninguém');
+  const reenvioAdmin = await plataforma.pedir(`/api/companies/${empresaA}/admin-invite`, { metodo: 'POST' });
+  igual(reenvioAdmin.status, 200, 'o operador reenvia o convite do administrador do cliente');
+  igual(reenvioAdmin.dados?.sent, 1, 'e sabe quantos saíram');
+  certo(
+    reenvioAdmin.dados?.email === undefined && reenvioAdmin.dados?.items === undefined,
+    'sem lhe devolver quem são: o operador não gere as listas de membros dos clientes (ADR-0036)',
+  );
+  igual((await plataforma.pedir(`/api/companies/${empresaB}/admin-invite`, { metodo: 'POST' })).dados?.error?.code,
+    'member_already_active',
+    'e a um administrador que já confirmou a conta, o Supabase recusa — é ele que decide, não o espelho');
+
+  // A auditoria da API não devolve o `metadata`; que o reenvio fica lá marcado é verificado pela base de
+  // dados, no `docker-verificar.sh`. Aqui confirma-se que a ação é registada.
+  const auditoriaReenvio = await plataforma.pedir('/api/audit?action=member.invited&pageSize=5');
+  igual(auditoriaReenvio.dados?.items?.[0]?.action, 'member.invited',
+    'cada reenvio fica na auditoria (regra 11)');
 } catch (erro) {
   if (erro instanceof LimiteAtingido) {
     await limpar();

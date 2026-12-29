@@ -43,7 +43,7 @@ describe('CompaniesPage', () => {
     // Acme começa ativo: a linha mostra o botão «Desativar».
     const acmeRow = screen.getByText('Acme Moçambique').closest('tr')!;
     expect(acmeRow).toHaveTextContent('Ativo');
-    await user.click(acmeRow.querySelector('button')!);
+    await user.click(within(acmeRow).getByRole('button', { name: 'Desativar' }));
 
     // Confirmação com o aviso completo.
     const dialog = await screen.findByRole('dialog');
@@ -57,6 +57,44 @@ describe('CompaniesPage', () => {
     expect(acmeRowAfter).toHaveTextContent('Inativo');
     expect(getDb().companies.find((c) => c.id === 'co_acme')?.status).toBe('inactive');
     expect(getDb().audit[0]).toMatchObject({ action: 'company.status_changed', target: 'Acme Moçambique' });
+  });
+});
+
+// T-BE-41: o convite do primeiro administrador é o que mais se perde, porque é o operador que o dispara.
+describe('reenvio do convite do administrador', () => {
+  it('reenvia quando há um administrador por aceitar', async () => {
+    const user = userEvent.setup();
+    getDb().users.push({
+      id: 'u_por_aceitar',
+      name: null,
+      email: 'por.aceitar@acme.test',
+      password: null,
+      role: 'company_admin',
+      companyId: 'co_acme',
+      status: 'invited',
+      totpSecret: null,
+      pendingTotpSecret: null,
+      createdAt: new Date().toISOString(),
+    });
+    renderApp({ route: '/painel/clientes', as: 'u_marta' });
+    await screen.findByText('Acme Moçambique');
+
+    const row = screen.getByText('Acme Moçambique').closest('tr')!;
+    await user.click(within(row).getByRole('button', { name: 'Reenviar convite' }));
+
+    expect(await screen.findByText('Convite reenviado.')).toBeInTheDocument();
+  });
+
+  // Sem nada por reenviar, a resposta diz-lhe isso em vez de fingir que enviou.
+  it('diz que não há convites por aceitar quando todos os administradores já entraram', async () => {
+    const user = userEvent.setup();
+    renderApp({ route: '/painel/clientes', as: 'u_marta' });
+    await screen.findByText('Acme Moçambique');
+
+    const row = screen.getByText('Acme Moçambique').closest('tr')!;
+    await user.click(within(row).getByRole('button', { name: 'Reenviar convite' }));
+
+    expect(await screen.findByText(/nenhum convite de administrador por aceitar/i)).toBeInTheDocument();
   });
 });
 

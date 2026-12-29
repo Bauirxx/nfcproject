@@ -3,13 +3,16 @@ import {
   ConflictException,
   Controller,
   Get,
+  HttpCode,
   Inject,
   NotFoundException,
   Param,
   Patch,
   Post,
   Req,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   companyCreateRequestSchema,
   companyUpdateRequestSchema,
@@ -25,6 +28,7 @@ import { isHexColor } from '@nfc-business/shared/validators';
 import { AuditService } from '../audit/audit.service';
 import { auditActorOf, dbContextOf, requirePermission } from '../common/access';
 import type { AuthedRequest } from '../common/auth.guard';
+import { enforceRateLimit, FixedWindowRateLimiter } from '../common/rate-limiter';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { DatabaseService, type Queryable } from '../database/database.service';
 import { MembersService } from '../members/members.service';
@@ -34,6 +38,9 @@ import { UploadsService } from '../uploads/uploads.service';
 export const DEFAULT_BRAND = { primaryColor: '#1e40af', accentColor: '#0f766e' } as const;
 
 const SERVICE_SET = new Set<string>(SERVICES);
+
+/** Reenvios do convite do administrador por empresa e por hora (T-BE-41). */
+export const ADMIN_INVITE_RESENDS_PER_HOUR = 3;
 
 interface CompanyRow {
   id: string;
@@ -93,6 +100,8 @@ export class CompaniesController {
     @Inject(MembersService) private readonly members: MembersService,
     @Inject(UploadsService) private readonly uploads: UploadsService,
   ) {}
+
+  private readonly adminInviteResends = new FixedWindowRateLimiter(ADMIN_INVITE_RESENDS_PER_HOUR, 3_600_000);
 
   @Get()
   async list(@Req() req: AuthedRequest): Promise<CompanyList> {
@@ -156,6 +165,39 @@ export class CompaniesController {
       target: adminEmail,
     });
     return company;
+  }
+
+  /**
+   * Reenvia o convite ao administrador de um cliente que ainda não o aceitou (T-BE-41). É o caminho do
+   * `platform_admin`: é ele que cria o cliente e convida o primeiro administrador dele, e é esse convite que
+   * se perde — foi o que aconteceu ao dono a 2026-12-29, com o link a aterrar em `localhost` por causa do
+   * Site URL do Supabase (T-BE-39). Sem isto, a única saída era apagar o cliente e criá-lo outra vez.
+   *
+   * Devolve apenas **quantos** convites foram reenviados, nunca a quem: o operador da plataforma não gere
+   * listas de membros dos clientes (ADR-0036), e aqui não precisa de as ver para resolver o problema. O
+   * endereço, esse, foi ele que o escreveu ao criar o cliente.
+   */
+  @Post(':id/admin-invite')
+  @HttpCode(200)
+  async resendAdminInvite(
+    @Param('id') id: string,
+    @Req() req: AuthedRequest,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<{ sent: number }> {
+    const user = requirePermission(req, 'companies.manage');
+    enforceRateLimit(this.adminInviteResends, `company:${id}`, res);
+    const result = await this.database.withContext(dbContextOf(user), async (db) => {
+      const company = await this.findOr404(db, id);
+      const sent = await this.members.resendCompanyAdminInvites(db, id);
+      return { company, sent };
+    });
+    await this.audit.record({
+      action: 'member.invited',
+      actor: { ...auditActorOf(user), companyId: id },
+      target: result.company.contactEmail,
+      metadata: { resent: true, sent: result.sent },
+    });
+    return { sent: result.sent };
   }
 
   @Patch(':id')

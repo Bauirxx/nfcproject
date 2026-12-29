@@ -11,16 +11,18 @@ import { PageHeader } from '@/shared/components/ui/page-header';
 import { Spinner } from '@/shared/components/ui/spinner';
 import { TBody, THead, Table, Td, Th, Tr } from '@/shared/components/ui/table';
 import { toast } from '@/shared/components/ui/toast-store';
+import { errorMessage } from '@/shared/i18n/errors';
 import { formatDate } from '@/shared/i18n/format';
 import { companyTexts } from '@/shared/i18n/panel/companies';
 import { useDocumentTitle } from '@/shared/hooks/use-document-title';
 import { commonTexts } from '@/shared/i18n/panel/common';
-import { useCompaniesQuery, useUpdateCompany } from './queries';
+import { useCompaniesQuery, useResendAdminInvite, useUpdateCompany } from './queries';
 import { ResetAdminMfaDialog } from './reset-admin-mfa-dialog';
 
 export function CompaniesPage() {
   useDocumentTitle(companyTexts.title);
   const companies = useCompaniesQuery();
+  const resendInvite = useResendAdminInvite();
   const [resetMfaOpen, setResetMfaOpen] = useState(false);
   const [statusTarget, setStatusTarget] = useState<Company | null>(null);
 
@@ -96,6 +98,24 @@ export function CompaniesPage() {
                       {company.status === 'active'
                         ? companyTexts.statusChange.deactivateButton
                         : companyTexts.statusChange.activateButton}
+                    </button>
+                    {/*
+                      Reenvio do convite ao administrador do cliente (T-BE-41). Aparece em todos os clientes
+                      porque o operador não vê as listas de membros (ADR-0036) e não dá para saber daqui se há
+                      algum convite por aceitar; quando não há, o servidor responde e a mensagem explica-o.
+                    */}
+                    <button
+                      type="button"
+                      disabled={resendInvite.isPending}
+                      onClick={() =>
+                        resendInvite.mutate(company.id, {
+                          onSuccess: (result) => toast.success(companyTexts.resendAdminInvite.done(result.sent)),
+                          onError: (error) => toast.error(errorMessage(error)),
+                        })
+                      }
+                      className="text-muted-foreground underline-offset-4 hover:underline hover:text-foreground disabled:opacity-50"
+                    >
+                      {companyTexts.resendAdminInvite.action}
                     </button>
                     <Link
                       to={`/painel/clientes/${company.id}`}

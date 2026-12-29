@@ -12,7 +12,9 @@ import {
   Patch,
   Post,
   Req,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   adminMfaResetRequestSchema,
   memberInviteRequestSchema,
@@ -27,10 +29,20 @@ import { AuditService } from '../audit/audit.service';
 import { auditActorOf, dbContextOf, requirePermission } from '../common/access';
 import type { AuthedRequest } from '../common/auth.guard';
 import type { SessionUser } from '../common/session-user';
+import { enforceRateLimit, FixedWindowRateLimiter } from '../common/rate-limiter';
 import { ZodValidationPipe } from '../common/zod-validation.pipe';
 import { DatabaseService } from '../database/database.service';
 import { SupabaseAdminService } from '../supabase/supabase-admin.service';
 import { MEMBER_SELECT, MembersService, toMember, type MemberRow } from './members.service';
+
+/**
+ * Reenvios de convite por hora (T-BE-41). Dois limites, porque protegem coisas diferentes: o primeiro é por
+ * membro, para o mesmo endereço não ser inundado; o segundo é por empresa, para um administrador não
+ * transformar a plataforma num enviador de spam através dos endereços que ele próprio escolhe. O limite do
+ * Supabase entre dois emails para o mesmo endereço continua a valer por cima destes.
+ */
+export const RESENDS_PER_MEMBER_PER_HOUR = 3;
+export const RESENDS_PER_COMPANY_PER_HOUR = 10;
 
 function requireCompany(user: SessionUser): string {
   if (!user.companyId) throw new ForbiddenException({ error: { code: 'forbidden' } });
@@ -49,6 +61,9 @@ export class MembersController {
     @Inject(SupabaseAdminService) private readonly admin: SupabaseAdminService,
     @Inject(AuditService) private readonly audit: AuditService,
   ) {}
+
+  private readonly resendPerMember = new FixedWindowRateLimiter(RESENDS_PER_MEMBER_PER_HOUR, 3_600_000);
+  private readonly resendPerCompany = new FixedWindowRateLimiter(RESENDS_PER_COMPANY_PER_HOUR, 3_600_000);
 
   @Get()
   async list(@Req() req: AuthedRequest): Promise<MemberList> {
@@ -76,6 +91,38 @@ export class MembersController {
       return this.members.invite(db, body.email, body.role, companyId);
     });
     await this.audit.record({ action: 'member.invited', actor: auditActorOf(user), target: member.email });
+    return member;
+  }
+
+  /**
+   * Reenvia o convite a um membro que ainda não o aceitou (T-BE-41). O caminho é `:id/invite` e não um
+   * segundo `POST /api/members`, porque o alvo é um membro que já existe: convidar outra vez o mesmo
+   * endereço dava 409 `already_member`, que é exatamente o beco que esta tarefa fecha.
+   *
+   * Devolve o membro (inalterado) em vez de 204, para o painel poder confirmar o estado sem outra leitura.
+   */
+  @Post(':id/invite')
+  @HttpCode(200)
+  async resendInvite(
+    @Param('id') id: string,
+    @Req() req: AuthedRequest,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<Member> {
+    const user = requirePermission(req, 'members.manage');
+    const companyId = requireCompany(user);
+    enforceRateLimit(this.resendPerMember, `member:${id}`, res);
+    enforceRateLimit(this.resendPerCompany, `company:${companyId}`, res);
+    const member = await this.database.withContext(dbContextOf(user), (db) =>
+      this.members.resendInvite(db, companyId, id),
+    );
+    await this.audit.record({
+      action: 'member.invited',
+      actor: auditActorOf(user),
+      target: member.email,
+      // Sem ação nova no `audit_logs`: a lista de ações é fechada e acrescentar uma obrigaria a uma
+      // migração e a aplicá-la em produção **antes** deste código. O `resent` distingue-as na mesma.
+      metadata: { resent: true },
+    });
     return member;
   }
 

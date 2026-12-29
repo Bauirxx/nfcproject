@@ -192,6 +192,12 @@ verificar 'o login ficou registado em audit_logs' 'sim' \
 verificar 'a mudança de tipo de cliente guardou o valor anterior e o novo' 'individual>company' \
   "$(como_postgres "select (metadata->>'from') || '>' || (metadata->>'to') from app.audit_logs where action = 'company.kind_changed' order by created_at desc limit 1" | tail -1 | tr -d '[:space:]')"
 
+# T-BE-41: o reenvio não tem ação própria no `audit_logs` — a lista de ações é fechada e acrescentar uma
+# obrigaria a uma migração aplicada em produção antes deste código. Distingue-se pelo `metadata`, e é aqui
+# que se confirma que lá ficou.
+verificar 'o reenvio de convite ficou na auditoria marcado como reenvio' 'true' \
+  "$(como_postgres "select metadata->>'resent' from app.audit_logs where action = 'member.invited' and metadata ? 'resent' order by created_at desc limit 1" | tail -1 | tr -d '[:space:]')"
+
 # T-BE-25: a mudança de contrato guarda o que entrou e o que saiu, pelo mesmo motivo.
 verificar 'a mudança de serviços guardou o que foi tirado' 'cards' \
   "$(como_postgres "select metadata->>'removed' from app.audit_logs where action = 'company.services_changed' and metadata->>'removed' <> '' order by created_at desc limit 1" | tail -1 | tr -d '[:space:]')"
