@@ -117,9 +117,46 @@ services:
           [ "$$tentativa" -lt 60 ] || { echo 'auth.users nao apareceu: o GoTrue nao migrou' >&2; exit 1; }
           sleep 1
         done
+        # As migracoes sao aplicadas UMA vez cada, como em producao, e o registo do que ja foi
+        # aplicado fica numa tabela propria. O compose volta a correr este servico sempre que o
+        # stack sobe, e reaplicar o conjunto inteiro sobre uma base com dados nao funciona, por
+        # duas razoes de desenho que nao sao defeitos:
+        #   - `create or replace view` nao larga colunas, por isso a 0001 rebenta com
+        #     "cannot drop columns from view" assim que uma migracao posterior enxugou a vista;
+        #   - cada migracao reescreve a lista fechada de accoes do `audit_logs` inteira, por isso a
+        #     0005 rebenta com "check constraint ... is violated by some row" assim que existe uma
+        #     linha com uma accao introduzida mais tarde.
+        # O registo vive fora do schema `app`: ali dentro teria de cumprir as regras da aplicacao
+        # (RLS ligada, sem politicas para anon) e nao e dado da aplicacao nenhum.
+        psql -h db -U postgres -d postgres -v ON_ERROR_STOP=1 -q -c \
+          'create schema if not exists estado_local;
+           create table if not exists estado_local.migracoes (
+             ficheiro text primary key,
+             aplicada_em timestamptz not null default now()
+           )'
+        # Uma base levantada antes deste registo existir tem as migracoes aplicadas e o registo
+        # vazio. Nao se adivinha quais: o volume pode ser mais antigo do que os ficheiros que ca
+        # estao agora, e dar por aplicada uma migracao que nunca correu seria pior do que parar.
+        # Pede-se o `--recriar`, uma vez, e nada se adivinha.
+        if [ -z "$$(psql -h db -U postgres -d postgres -tAc 'select 1 from estado_local.migracoes limit 1')" ] \
+           && [ -n "$$(psql -h db -U postgres -d postgres -tAc \
+                 "select 1 from information_schema.tables where table_schema = 'app' and table_name = 'companies'")" ]; then
+          echo 'Esta base de dados foi migrada antes de existir o registo de migracoes.' >&2
+          echo 'Nao da para saber quais correram. Corra: scripts/docker-local.sh --recriar' >&2
+          exit 2
+        fi
         for ficheiro in /migrations/*.sql; do
-          printf '  %-45s' "$$(basename "$$ficheiro")"
+          nome="$$(basename "$$ficheiro")"
+          printf '  %-45s' "$$nome"
+          ja="$$(psql -h db -U postgres -d postgres -tAc \
+            "select 1 from estado_local.migracoes where ficheiro = '$$nome'")"
+          if [ -n "$$ja" ]; then
+            echo 'ja aplicada'
+            continue
+          fi
           psql -h db -U postgres -d postgres -v ON_ERROR_STOP=1 -q -f "$$ficheiro" >/dev/null
+          psql -h db -U postgres -d postgres -v ON_ERROR_STOP=1 -q -c \
+            "insert into estado_local.migracoes (ficheiro) values ('$$nome')"
           echo 'ok'
         done
         echo 'Migracoes aplicadas.'
