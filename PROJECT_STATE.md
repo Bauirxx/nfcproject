@@ -115,6 +115,18 @@ Fase 5 (antes de gravar os chips definitivos):
 
 ## Problemas conhecidos e pontos por confirmar
 
+- **O CI estava vermelho no `main` desde 2026-12-16 e ninguém deu por isso**, porque os deploys do Vercel e do
+  Render não passam pelo CI. Descoberto a 2026-12-29 ao abrir o PR #22. Três jobs falhavam:
+  1. **Base de dados** — resolvido pela T-BE-34 (as vistas públicas e o `pg_migracoes`).
+  2. **Análise estática** — falso positivo do Semgrep sobre `EDGE_SECRET_HEADER`, resolvido ao renomear para
+     `EDGE_HEADER`.
+  3. **Vulnerabilidades** — **por resolver**: `vite` (crítica, GHSA-p4f5-76q4-ffq7, RCE no servidor de
+     desenvolvimento exposto à rede) e `parse5` (alta, negação de serviço). Ambas são dependências **de
+     desenvolvimento**, transitivas por `vitest` e `vitest → jsdom`, e nenhuma afeta o build de produção. Nenhum
+     dos PRs do Dependabot abertos as resolve. Os prazos da regra 10 contam desde 2026-12-16.
+
+  Lição: um CI que ninguém olha não protege nada. Convém ligar notificação de falha ou proteger o `main`.
+
 - **AVARIA RESOLVIDA A 2026-12-17, aberta durante menos de um dia: a página pública respondia 500 a todos os
   cartões.** O dono aplicou `supabase/aplicar-pendentes.sql` inteiro no SQL Editor e os três 500 passaram a
   404 — a resposta certa para um token inexistente. `scripts/check-production.sh` confirmou **26 de 26, zero

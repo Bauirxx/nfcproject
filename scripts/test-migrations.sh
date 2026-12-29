@@ -70,9 +70,7 @@ echo '3. Correr tudo outra vez: as migrações têm de ser idempotentes'
 # `mode` e `redirect_url`, a 0015 acrescentou `lead_form`). Reaplicar a 0001 por cima da vista atual falharia
 # — e é precisamente por isso que a regra é aplicar sempre por ordem crescente, desde a primeira: nesta
 # passagem a 0001 recria a vista antiga e as migrações seguintes voltam a pô-la na forma atual.
-psql "$URL" -v ON_ERROR_STOP=1 -q -c 'drop view if exists app.public_hosts' >/dev/null 2>&1 || true
-psql "$URL" -v ON_ERROR_STOP=1 -q -c 'drop view if exists app.public_cards' >/dev/null
-psql "$URL" -v ON_ERROR_STOP=1 -q -c 'drop view if exists app.public_profiles' >/dev/null
+pg_largar_vistas_publicas "$URL"
 for migration in "$MIGRATIONS"/*.sql; do
   run "$migration" >/dev/null 2>&1 || { echo "  FALHA na segunda passagem: $(basename "$migration")"; FAIL=$((FAIL + 1)); }
 done
