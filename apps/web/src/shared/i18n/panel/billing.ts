@@ -50,6 +50,8 @@ export const billingTexts = {
     cancel: 'Cancelar fatura',
     details: 'Ver pagamentos',
     hideDetails: 'Esconder pagamentos',
+    pdf: 'Descarregar PDF',
+    pdfFailed: 'Não foi possível gerar o PDF. Tente outra vez.',
   },
   create: {
     title: 'Nova fatura',

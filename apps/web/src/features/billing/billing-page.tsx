@@ -9,6 +9,7 @@ import { usePermission } from '@/app/session';
 import { Alert } from '@/shared/components/ui/alert';
 import { Badge } from '@/shared/components/ui/badge';
 import { Button } from '@/shared/components/ui/button';
+import { downloadInvoicePdf } from './invoice-download';
 import { ConfirmDialog } from '@/shared/components/ui/confirm-dialog';
 import { Dialog } from '@/shared/components/ui/dialog';
 import { EmptyState } from '@/shared/components/ui/empty-state';
@@ -85,6 +86,9 @@ export function BillingPage() {
   const [payTarget, setPayTarget] = useState<Invoice | null>(null);
   const [cancelTarget, setCancelTarget] = useState<Invoice | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
+  // Qual a fatura cujo PDF está a ser gerado, para não haver dois pedidos ao mesmo botão.
+  const [pdfBusy, setPdfBusy] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
   const companies = useCompaniesQuery({ enabled: canManage });
   const invoices = useInvoicesQuery({
     page,
@@ -147,6 +151,8 @@ export function BillingPage() {
         ) : null}
       </div>
 
+      {pdfError ? <Alert variant="error">{pdfError}</Alert> : null}
+
       {invoices.isPending ? (
         <div className="flex justify-center py-12">
           <Spinner className="size-8" label={billingTexts.title} />
@@ -197,6 +203,20 @@ export function BillingPage() {
                         onClick={() => setExpanded(expanded === invoice.id ? null : invoice.id)}
                       >
                         {expanded === invoice.id ? billingTexts.actions.hideDetails : billingTexts.actions.details}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={pdfBusy === invoice.id}
+                        onClick={() => {
+                          setPdfBusy(invoice.id);
+                          setPdfError(null);
+                          downloadInvoicePdf(invoice.id, invoice.reference)
+                            .catch(() => setPdfError(billingTexts.actions.pdfFailed))
+                            .finally(() => setPdfBusy(null));
+                        }}
+                      >
+                        {billingTexts.actions.pdf}
                       </Button>
                       {canManage && invoice.status !== 'cancelled' && invoice.status !== 'paid' ? (
                         <Button variant="outline" size="sm" onClick={() => setPayTarget(invoice)}>

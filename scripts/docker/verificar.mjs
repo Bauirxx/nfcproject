@@ -1186,6 +1186,20 @@ try {
   igual((await editor.pedir(`/api/invoices/${fatura.dados?.id}`)).status, 403,
     'nem pela fatura diretamente (verificação de posse, regra 2)');
 
+  // O aviso de pagamento em PDF (T-BE-38): mesma autorização de ver a fatura, e o cliente descarrega a sua.
+  const pdfDoCliente = await regresso.pedir(`/api/invoices/${fatura.dados?.id}/pdf`);
+  igual(pdfDoCliente.status, 200, 'o cliente descarrega o aviso de pagamento da sua fatura');
+  certo(pdfDoCliente.texto.startsWith('%PDF-'), 'e o que vem é mesmo um PDF');
+  certo((pdfDoCliente.cabecalhos.get('content-type') ?? '').startsWith('application/pdf'),
+    'servido como PDF, não como JSON nem como HTML');
+  certo((pdfDoCliente.cabecalhos.get('content-disposition') ?? '').includes('attachment'),
+    'e como transferência, para não abrir no sítio do painel');
+  certo((pdfDoCliente.cabecalhos.get('cache-control') ?? '').includes('no-store'),
+    'sem ficar em cache: é um documento com valores de um cliente');
+  certo(pdfDoCliente.texto.includes('%%EOF'), 'completo, e não truncado a meio');
+  igual((await editor.pedir(`/api/invoices/${fatura.dados?.id}/pdf`)).status, 403,
+    'quem não vê a fatura também não descarrega o PDF dela');
+
   // O estado vem da soma dos pagamentos, não de um botão.
   const parcial = await plataforma.pedir(`/api/invoices/${fatura.dados?.id}/payments`, {
     metodo: 'POST',

@@ -71,6 +71,7 @@ export const endpoints = {
     invoice: (invoiceId: string) => `/api/invoices/${id(invoiceId)}`,
     payments: (invoiceId: string) => `/api/invoices/${id(invoiceId)}/payments`,
     cancel: (invoiceId: string) => `/api/invoices/${id(invoiceId)}/cancel`,
+    invoicePdf: (invoiceId: string) => `/api/invoices/${id(invoiceId)}/pdf`,
   },
   /** Domínios próprios (T-BE-31). */
   domains: {

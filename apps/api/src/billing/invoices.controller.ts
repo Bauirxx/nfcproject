@@ -4,6 +4,7 @@ import {
   ConflictException,
   Controller,
   Get,
+  Header,
   HttpCode,
   Inject,
   NotFoundException,
@@ -11,7 +12,9 @@ import {
   Post,
   Query,
   Req,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   invoiceCreateRequestSchema,
   invoiceListQuerySchema,
@@ -24,6 +27,7 @@ import {
 } from '@nfc-business/shared/schemas';
 import type { InvoiceStatus, PaymentMethod } from '@nfc-business/shared/constants';
 import type { z } from 'zod';
+import { buildInvoicePdf } from './invoice-pdf';
 import { AuditService } from '../audit/audit.service';
 import { auditActorOf, dbContextOf, requirePermission } from '../common/access';
 import type { AuthedRequest } from '../common/auth.guard';
@@ -193,6 +197,39 @@ export class InvoicesController {
   async get(@Param('id') id: string, @Req() req: AuthedRequest): Promise<Invoice> {
     const user = requirePermission(req, 'billing.view');
     return this.database.withContext(dbContextOf(user), (db) => this.invoiceOr404(db, id, user));
+  }
+
+  /**
+   * O documento em PDF, gerado no servidor (T-BE-38; ADR-0042).
+   *
+   * A autorização é a mesma de ver a fatura — `billing.view` e a RLS a limitar as linhas —, e por isso um
+   * cliente descarrega as suas e nunca as de outro: o PDF sai do que a consulta devolveu, não de parâmetros
+   * do pedido. O nome do destinatário é lido aqui e não de `invoice.companyName`, que só vem preenchido
+   * para o operador: o cliente também tem direito a ver o seu nome no seu documento.
+   */
+  @Get(':id/pdf')
+  @Header('Content-Type', 'application/pdf')
+  @Header('Cache-Control', 'no-store')
+  async pdf(@Param('id') id: string, @Req() req: AuthedRequest, @Res() res: Response): Promise<void> {
+    const user = requirePermission(req, 'billing.view');
+    const { invoice, recipient } = await this.database.withContext(dbContextOf(user), async (db) => {
+      const found = await this.invoiceOr404(db, id, user);
+      const company = await db.query<{ name: string; contact_email: string }>(
+        'select name, contact_email from app.companies where id = $1',
+        [found.companyId],
+      );
+      const row = company.rows[0];
+      return {
+        invoice: found,
+        recipient: { name: row?.name ?? found.companyName ?? 'Cliente', email: row?.contact_email ?? '' },
+      };
+    });
+    const pdf = await buildInvoicePdf(invoice, recipient);
+    // O nome do ficheiro vem da referência, que a aplicação gera e cujo formato é fechado — não há aqui um
+    // campo escrito pelo utilizador a entrar num cabeçalho HTTP.
+    res.setHeader('Content-Disposition', `attachment; filename="aviso-${invoice.reference}.pdf"`);
+    res.setHeader('Content-Length', String(pdf.length));
+    res.end(pdf);
   }
 
   /**
