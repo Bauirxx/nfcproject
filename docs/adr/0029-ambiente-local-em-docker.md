@@ -131,3 +131,13 @@ As decisões que valem a pena registar:
   acabou por ser uma vantagem — é o fluxo de configuração do MFA a ser exercitado.
 - **O email do envio de contacto continua a precisar de uma chave do Resend.** Sem ela, o canal email
   responde 503 e os canais WhatsApp e SMS (que são links abertos no dispositivo) funcionam.
+- **A imagem do backend monta as dependências de execução com `pnpm deploy`, e não à mão** (desde
+  2026-12-30, T-BE-42). A decisão original copiava a pasta do pnpm do `sharp` para dentro da imagem, por
+  ser o único módulo deixado de fora do pacote do esbuild. Quando a T-BE-38 acrescentou um segundo
+  (`pdfkit`), a imagem passou a morrer no arranque com `Cannot find module 'pdfkit'`, e só o CI o
+  apanhou: uma cópia dessas traz as dependências diretas do pacote copiado e mais nada — o `pdfkit`
+  teria ido sem o `fontkit`, e o `fontkit` sem o `brotli`. O `pnpm deploy --filter @nfc-business/api
+  --prod` escreve a árvore de produção inteira a partir do mesmo lockfile, com as políticas de cadeia de
+  fornecimento do `pnpm-workspace.yaml` a serem verificadas na mesma. A imagem cresce (278 MB → 335 MB)
+  por levar pacotes que o pacote do esbuild já inclui; em troca, declarar um `external` novo no
+  `esbuild.mjs` deixa de ser uma armadilha noutro ficheiro.

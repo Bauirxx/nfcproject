@@ -31,13 +31,18 @@ COPY packages/shared packages/shared
 COPY apps/api apps/api
 RUN pnpm --filter @nfc-business/api build
 
-# `sharp` é um módulo nativo e fica fora do pacote do esbuild (`external`), por isso tem de existir em
-# node_modules no arranque. A pasta do pnpm traz o sharp e as suas dependências lado a lado; o `-L`
-# resolve os links simbólicos do pnpm, que não sobrevivem a um COPY entre andares.
-RUN mkdir -p /runtime/node_modules \
- && cp -RL /app/node_modules/.pnpm/sharp@*/node_modules/. /runtime/node_modules/ \
+# O esbuild deixa de fora (`external`) os módulos que têm de ser lidos do disco em execução: o `sharp`
+# (binário nativo) e o `pdfkit` (métricas .afm dentro do próprio pacote). Ambos têm de existir em
+# node_modules no arranque.
+#
+# O `pnpm deploy` escreve uma árvore de produção completa, com as dependências das dependências. Copiar
+# à mão a pasta do pnpm de um pacote — como esta imagem fazia — traz só as dependências diretas: foi
+# assim que o `pdfkit` entrou no pacote sem o `fontkit` por baixo e a imagem passou a morrer no arranque
+# com `Cannot find module 'pdfkit'` (T-BE-42). Com o `deploy`, acrescentar um `external` novo não exige
+# lembrar-se deste ficheiro.
+RUN pnpm deploy --filter @nfc-business/api --prod /runtime \
  && cd /runtime \
- && node -e "const s=require('sharp');console.log('sharp carregado: libvips',s.versions.vips)"
+ && node -e "const s=require('sharp');const PDFDocument=require('pdfkit');const d=new PDFDocument();d.font('Helvetica').fontSize(10).text('ok');d.end();console.log('sharp carregado: libvips',s.versions.vips,'| pdfkit carregado com as metricas das fontes')"
 
 FROM node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54
 

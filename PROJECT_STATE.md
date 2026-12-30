@@ -119,6 +119,19 @@ Fase 5 (antes de gravar os chips definitivos):
 
 ## Problemas conhecidos e pontos por confirmar
 
+- **O CI está vermelho no `pnpm audit` desde 2026-12-30 e ficará até 2027-01-01, por uma regra nossa.**
+  Advisory GHSA-p9q2-3w37-w9wr, severidade média: negação de serviço por tempo de compilação superlinear
+  no `minimatch`, versões `>=11.0.0 <11.0.25`. Chega-nos por `typescript-eslint`, **só em
+  desenvolvimento** — não entra no pacote do backend nem no do frontend, e o atacante teria de nos dar o
+  padrão a compilar, o que no `eslint` quer dizer ter já acesso de escrita à configuração do repositório.
+  O `overrides` do `pnpm-workspace.yaml` já fixa o `minimatch` em `11.0.10` por advisories anteriores;
+  subir para `11.0.25` é uma linha. **O que o impede é o nosso próprio atraso mínimo de 7 dias**
+  (regra 10, `minimumReleaseAge: 10080`): a `11.0.25` foi publicada a 2026-12-25 e o `pnpm` recusa-a com
+  `ERR_PNPM_NO_MATURE_MATCHING_VERSION` até 2027-01-01 — experimentado, não deduzido. Duas saídas, e a
+  escolha é do dono: esperar os dois dias (prazo da regra 10 para uma média: 30 dias, com folga), ou
+  aprovar a exceção em `minimumReleaseAgeExclude`. Nada no CI deve ser silenciado para isto: enquanto
+  estiver vermelho, lê-se por que razão.
+
 - **AVARIA DE 2026-12-29, aberta cerca de 40 minutos: a API respondia 502 por detrás do Vercel.** Causada
   pela própria T-BE-33, assim que o PR #22 entrou no `main`. O `routes` com `transforms` tentava pôr o
   `x-origin-secret` com o valor de `ORIGIN_SECRET`, e o Vercel recusava o pedido inteiro com
@@ -213,6 +226,29 @@ Decisões da T-FE-05 (sem ADR próprio; impostas pela CSP estrita, ADR-0006):
 - O tema é um store ao nível do módulo (`app/theme.ts`) sobre a única leitura de `localStorage` permitida (`shared/lib/theme-preference.ts`); o modo escuro é a classe `dark` em `<html>`.
 
 ## Alterações recentes
+
+- 2026-12-30: **a imagem do backend não arrancava, e quem o disse foi o CI (T-BE-42).**
+  - **O defeito veio da T-BE-38 e esteve dois dias escondido.** O `pdfkit` está marcado `external` no
+    esbuild de propósito (lê as métricas `.afm` de dentro do seu próprio pacote em execução), mas o
+    Dockerfile copiava à mão só a pasta do pnpm do `sharp`. Essa cópia traz as dependências **diretas**
+    do pacote copiado e mais nada — por isso a imagem subia sem `pdfkit` e morria no arranque com
+    `Cannot find module 'pdfkit'`. Nenhum teste nosso podia apanhar isto: os testes correm contra o
+    código-fonte, não contra o pacote do esbuild dentro da imagem.
+  - **Produção não foi afetada, e isso foi verificado, não assumido.** O Render não usa este Dockerfile:
+    instala a árvore inteira (`pnpm install --frozen-lockfile`) e arranca `node apps/api/dist/server.cjs`,
+    que resolve o `pdfkit` por `apps/api/node_modules`. A imagem serve o stack local de validação
+    (ADR-0029) e qualquer alojamento que parta do Dockerfile.
+  - **A correção tira a decisão de cima de quem escreve o Dockerfile:** `pnpm deploy --filter
+    @nfc-business/api --prod /runtime` escreve a árvore de produção completa, com as dependências das
+    dependências. Um `external` novo deixa de exigir que alguém se lembre deste ficheiro. Custo medido:
+    278 MB → 335 MB, por levar pacotes que o pacote do esbuild já inclui — pago de bom grado para não
+    repetir o mesmo defeito ao terceiro módulo nativo.
+  - **Verificado neste Mac, não só no CI:** imagem construída, contentor levantado com os mesmos
+    argumentos do CI (`/api/health` devolveu `{"status":"ok"}`) e, lá dentro, um PDF de 67 589 bytes
+    gerado com o logótipo e a fonte Helvetica. A asserção do `node -e` ficou dentro do próprio build, por
+    isso uma regressão volta a parar o CI em vez de aparecer no arranque.
+  - **Fica por corrigir, por regra nossa, uma vulnerabilidade média: o `minimatch`** (ver «Problemas
+    conhecidos»).
 
 - 2026-12-29 (terceira parte): **T-BE-41, reenvio de convites (ADR-0043)** — pedido do dono, logo a seguir ao convite que aterrou em `localhost`.
   - **O reenvio já existia no Supabase e nós é que o tratávamos como erro.** Medido contra o GoTrue do stack local antes de escrever código: convidar um endereço que já existe mas **ainda não confirmou** devolve 200, com o mesmo `id` e um `confirmation_sent_at` novo. Não foi preciso mecanismo novo nenhum — foi preciso parar de devolver 409 `already_member` a esse caso.
@@ -607,7 +643,39 @@ repetidas desde então (o gitleaks em contentor e os e2e).
 
 ## Registo de continuidade
 
-### Retomar aqui (sessão de 2026-12-29)
+### Retomar aqui (sessão de 2026-12-30)
+
+**Última tarefa: T-BE-42 (a imagem do backend não arrancava).** O commit da T-BE-41 foi enviado para o
+`main` (`9b9b016..97112be`) e o CI da corrida 52696791292 reprovou em dois trabalhos:
+
+- **«Imagens Docker»**, com `Cannot find module 'pdfkit'` — defeito real, da T-BE-38, **corrigido nesta
+  sessão** (`docker/api.Dockerfile` passa a usar `pnpm deploy`; ver «Alterações recentes» de 2026-12-30).
+  Verificado neste Mac: imagem construída, `/api/health` a devolver `{"status":"ok"}` dentro do
+  contentor e um PDF gerado lá dentro com o logótipo.
+- **«Vulnerabilidades em dependências»**, pelo `minimatch` — **por corrigir até 2027-01-01**, travado
+  pelo nosso próprio atraso mínimo de 7 dias. Está explicado em «Problemas conhecidos»; é decisão do
+  dono esperar ou aprovar a exceção.
+
+**Ficheiros desta sessão:** `docker/api.Dockerfile`, `docs/adr/0029-stack-local-em-docker.md`,
+`docs/requirements.md` (linha T-BE-42) e este ficheiro.
+
+**O que falta, por ordem:**
+
+1. Enviar o commit da T-BE-42 e confirmar que o CI fica verde nos «Imagens Docker» (o `pnpm audit`
+   continuará vermelho até 2027-01-01, por desenho).
+2. **Dono, antes de reenviar qualquer convite:** Supabase → Authentication → URL Configuration, com
+   Site URL `https://nfcproject-zeta.vercel.app` e Redirect URLs `https://nfcproject-zeta.vercel.app/**`.
+   O reenvio manda o mesmo link que esta configuração produz; não o corrige.
+3. **Dono:** colar os modelos de `docs/supabase-emails.md` em Authentication → Email Templates.
+4. **Dono:** Render → nfc-business-api → Manual Deploy → Deploy latest commit. Sem isso o botão
+   «Reenviar convite» aparece no painel e o endpoint ainda não existe no servidor.
+5. Correr a verificação funcional do stack local (`scripts/docker-local.sh --recriar` e depois
+   `scripts/docker-verificar.sh`): continua a ser o que fecha a T-BE-38 (7 afirmações), a T-BE-40
+   (3 critérios) e a T-BE-41 (16 afirmações da secção 17 e a do `metadata` pela base de dados).
+6. **Dono:** preencher `apps/api/src/billing/emitter.ts` (NUIT, morada, telefone, email, M-Pesa/e-Mola/
+   banco) e comprar o domínio, que continua a destrancar o Resend, o SPF/DKIM/DMARC e o primeiro chip.
+
+### Sessão anterior (2026-12-29)
 
 **Última tarefa: T-BE-38 (aviso de pagamento em PDF, ADR-0042)**, pedida pelo dono —
 «deve permitir o download das facturas no formato PDF com a nossa logo da Datatech». Na mesma sessão,
